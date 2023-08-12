@@ -60,4 +60,107 @@ struct Holding {
 
 enum Source { kSpot, kPerp, kFunding, kFee, kSpread, kImpact, kPenalty, kSources };
 
+class Book {
+  public:
+    explicit Book(std::int64_t maintenance) : maintenance_(maintenance) {}
+
+    void capital(std::int64_t amount) {
+        cash_ = opening_ = start_ = Wide{amount} * kDollars8;
+    }
+
+    void value(int coin, std::int64_t spot, std::int64_t perp) {
+        Holding& h = holdings_[coin];
+        if (h.quantity != 0) {
+            const Wide q = h.quantity;
+            cash_ += q * (Wide{h.perp} - perp) * kPriceQuantity;  // futures gains are paid in cash
+            day_[kSpot] += q * (Wide{spot} - h.spot) * kPriceQuantity;
+            day_[kPerp] -= q * (Wide{perp} - h.perp) * kPriceQuantity;
+        }
+        h.spot = spot;
+        h.perp = perp;
+    }
+
+    void fund(int coin, std::int64_t rate, std::int64_t mark) {
+        const Wide paid = Wide{holdings_[coin].quantity} * rate * mark;
+        cash_ += paid;
+        wallet_ += paid;
+        day_[kFunding] += paid;
+    }
+
+    void trade(int coin, std::int64_t quantity, std::int64_t spot, std::int64_t perp,
+               const std::array<std::int64_t, 7>& rate) {
+        value(coin, spot, perp);
+        Holding& h = holdings_[coin];
+        const Wide spot_traded = magnitude(quantity) * spot;
+        const Wide perp_traded = magnitude(quantity) * perp;
+        const std::array<Wide, 4> cost{spot_traded * rate[0] + perp_traded * rate[1],
+                                       spot_traded * rate[2] + perp_traded * rate[3],
+                                       spot_traded * rate[4] + perp_traded * rate[5],
+                                       (spot_traded + perp_traded) * rate[6]};
+        cash_ -= Wide{quantity} * spot * kPriceQuantity;
+        for (std::size_t i = 0; i < cost.size(); ++i) {
+            cash_ -= cost[i];
+            day_[kFee + i] -= cost[i];
+        }
+        traded_ += (spot_traded + perp_traded) * kPriceQuantity;
+        h.quantity += quantity;
+        if (h.quantity < 0) throw std::runtime_error("a holding went negative");
+    }
+
+    void close(std::int64_t time) {
+        Wide explained = 0;
+        for (const Wide part : day_) explained += part;
+        const Wide equity = this->equity();
+        if (equity - opening_ != explained) throw std::runtime_error("the books do not balance");
+        total_ += explained;
+        if (equity - start_ != total_) throw std::runtime_error("the running total does not balance");
+        std::cout << "D " << time << ' ' << text(equity);
+        for (const Wide part : day_) std::cout << ' ' << text(part);
+        std::cout << ' ' << text(traded_) << ' ' << text(held_) << ' ' << shortfalls_ << ' ' << text(top_up_) << '\n';
+        opening_ = equity;
+        day_.fill(0);
+        traded_ = top_up_ = 0;
+        shortfalls_ = 0;
+    }
+
+    void reset() {
+        wallet_ = cash_;
+        held_ = 0;
+        for (auto& [coin, h] : holdings_) {
+            h.reset = h.mark = h.perp;
+            held_ += Wide{h.quantity} * h.spot * kPriceQuantity;
+        }
+    }
+
+    void mark(int coin, std::int64_t price) { holdings_[coin].mark = price; }
+
+    // All coins are assumed to touch their hourly high together, which overstates the need for collateral.
+    void check() {
+        Wide left = wallet_;
+        Wide needed = 0;
+        for (const auto& [coin, h] : holdings_) {
+            left += Wide{h.quantity} * (Wide{h.reset} - h.mark) * kPriceQuantity;
+            needed += Wide{h.quantity} * h.mark * maintenance_;
+        }
+        if (left < needed) {
+            ++shortfalls_;
+            top_up_ += needed - left;
+            wallet_ += needed - left;  // the owner sends exactly what is missing
+        }
+    }
+
+  private:
+    Wide equity() const {
+        Wide sum = cash_;
+        for (const auto& [coin, h] : holdings_) sum += Wide{h.quantity} * h.spot * kPriceQuantity;
+        return sum;
+    }
+
+    std::map<int, Holding> holdings_;
+    std::array<Wide, kSources> day_{};
+    Wide cash_ = 0, start_ = 0, opening_ = 0, total_ = 0, traded_ = 0, held_ = 0, wallet_ = 0, top_up_ = 0;
+    std::int64_t maintenance_;
+    int shortfalls_ = 0;
+};
+
 }  // namespace
