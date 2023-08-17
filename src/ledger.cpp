@@ -163,4 +163,67 @@ class Book {
     int shortfalls_ = 0;
 };
 
+std::int64_t number(std::istringstream& fields) {
+    std::string token;
+    if (!(fields >> token)) throw std::runtime_error("missing field");
+    std::int64_t value = 0;
+    const auto [end, error] = std::from_chars(token.data(), token.data() + token.size(), value);
+    if (error != std::errc{} || end != token.data() + token.size()) throw std::runtime_error("bad number " + token);
+    return value;
+}
+
+void replay(std::istream& input, Book& book) {
+    std::string line;
+    std::int64_t last = 0;
+    while (std::getline(input, line)) {
+        std::istringstream fields(line);
+        char kind = 0;
+        fields >> kind;
+        if (kind == 'C') {
+            book.capital(number(fields));
+            continue;
+        }
+        const std::int64_t time = number(fields);
+        if (time < last) throw std::runtime_error("records are out of order");
+        last = time;
+        if (kind == 'E') { book.close(time); continue; }
+        if (kind == 'R') { book.reset(); continue; }
+        if (kind == 'H') { book.check(); continue; }
+        const int coin = static_cast<int>(number(fields));
+        if (kind == 'V') {
+            const auto spot = number(fields);
+            book.value(coin, spot, number(fields));
+        } else if (kind == 'F') {
+            const auto rate = number(fields);
+            book.fund(coin, rate, number(fields));
+        } else if (kind == 'M') {
+            book.mark(coin, number(fields));
+        } else if (kind == 'T') {
+            const auto quantity = number(fields);
+            const auto spot = number(fields);
+            const auto perp = number(fields);
+            std::array<std::int64_t, 7> rates{};
+            for (auto& rate : rates) rate = number(fields);
+            book.trade(coin, quantity, spot, perp, rates);
+        } else {
+            throw std::runtime_error("unknown record " + line);
+        }
+    }
+}
+
 }  // namespace
+
+int main(int argc, char** argv) {
+    try {
+        if (argc != 3) throw std::runtime_error("usage: ledger events.txt maintenance_rate_in_1e-8");
+        std::ifstream input(argv[1]);
+        if (!input) throw std::runtime_error("cannot open the event file");
+        Book book(std::strtoll(argv[2], nullptr, 10));
+        replay(input, book);
+        std::cout.flush();
+    } catch (const std::exception& error) {
+        std::cerr << "ledger: " << error.what() << '\n';
+        return 1;
+    }
+    return 0;
+}
