@@ -14,3 +14,10 @@ def test_a_ledger_worked_by_hand(tmp_path):
     fields = ledger_lines(events, tmp_path)[0].split()
     # The wallet starts with 1000 - 200 - 0.402 and loses 2 x (500 - 101). It then holds 1.598 against a floor of 50.
     assert fields[-2] == "1" and int(fields[-1]) / 1e22 == pytest.approx(50 - (1000 - 200 - fee - 798))
+
+
+def test_a_broken_file_is_refused(tmp_path):
+    with pytest.raises(RuntimeError, match="out of order"):
+        ledger_lines([f"C {UNITS}", "E 5", "E 4"], tmp_path)
+    with pytest.raises(RuntimeError, match="negative"):
+        ledger_lines([f"C {UNITS}", "T 1 0 -5 1 1 0 0 0 0 0 0 0"], tmp_path)
