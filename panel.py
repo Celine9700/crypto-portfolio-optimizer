@@ -44,3 +44,18 @@ class Panel:
     @property
     def days(self):
         return np.arange(self.first, self.first + len(self.spot))
+
+
+def carry_forward(values, valid):
+    """Replace entries that are not valid with the latest valid one above them."""
+    index = np.where(valid, np.arange(len(values)), -1)
+    index = np.maximum.accumulate(index)
+    return np.where(index >= 0, values[np.maximum(index, 0)], np.nan)
+
+
+def trailing(values, window, function):
+    """function over the `window` rows ending at each row, NaN before that many rows exist."""
+    out = np.full(len(values), np.nan)
+    if len(values) >= window:
+        out[window - 1:] = function(np.lib.stride_tricks.sliding_window_view(values, window), axis=1)
+    return out
