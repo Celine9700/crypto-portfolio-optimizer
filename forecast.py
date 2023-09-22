@@ -27,3 +27,30 @@ def features(panel):
         return np.stack([lagged_funding(panel, n) for n in (1, 3, 7, 30)] + [
             panel.basis * BP, panel.basis_mean * BP, seven * BP, np.log(panel.spot_vol), np.log(panel.hedge_vol),
             np.log(panel.liquidity)], axis=2)
+
+
+def ridge(panel, buckets, strength, warmup=150, clip=200.0):
+    """Walk-forward ridge forecasts [day, coin, bucket] of the mean daily hedged return in bp, refitted monthly.
+
+    `buckets` lists (start, end) day offsets. A training row is used only once its whole bucket is complete.
+    """
+    x, y = features(panel), np.clip(panel.hedged * BP, -clip, clip)
+    days, coins = y.shape
+    out = np.full((days, coins, len(buckets)), np.nan)
+    usable = panel.member & np.isfinite(x).all(2)
+    for b, (start, end) in enumerate(buckets):
+        target = np.full(y.shape, np.nan)
+        for d in range(days - end + 1):
+            target[d] = y[d + start:d + end].mean(0)
+        for refit in range(warmup, days, 30):
+            newest = refit - 1 - end            # its last hedged day is refit - 2
+            train = usable[:newest + 1] & np.isfinite(target[:newest + 1])
+            a, t = x[:newest + 1][train], target[:newest + 1][train]
+            mean, scale = a.mean(0), a.std(0) + 1e-12
+            z = np.clip((a - mean) / scale, -5, 5)
+            centre = z.mean(0)
+            z = z - centre
+            beta = np.linalg.solve(z.T @ z / len(z) + strength * np.eye(z.shape[1]), z.T @ (t - t.mean()) / len(z))
+            block = slice(refit, min(refit + 30, days))
+            out[block, :, b] = (np.clip((x[block] - mean) / scale, -5, 5) - centre) @ beta + t.mean()
+    return out
