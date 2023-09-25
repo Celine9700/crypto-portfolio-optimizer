@@ -54,3 +54,16 @@ def ridge(panel, buckets, strength, warmup=150, clip=200.0):
             block = slice(refit, min(refit + 30, days))
             out[block, :, b] = (np.clip((x[block] - mean) / scale, -5, 5) - centre) @ beta + t.mean()
     return out
+
+
+def covariance(panel, d, coins, method, window=60, halflife=20):
+    """Covariance of daily hedged returns in bp squared for `coins`, from days before d-1."""
+    r = np.nan_to_num(np.clip(panel.hedged[max(d - 1 - window, 0):d - 1, coins] * BP, -500, 500))
+    floor = 1.0                                       # one bp a day, so that a quiet coin never looks free of risk
+    if method == "shrinkage":
+        scale = r.std(0) + floor
+        return ledoit_wolf(r / scale)[0] * np.outer(scale, scale)
+    weight = 0.5 ** (np.arange(len(r))[::-1] / halflife)
+    weight /= weight.sum()
+    r = r - weight @ r
+    return (r * weight[:, None]).T @ r + floor * np.eye(r.shape[1])
