@@ -79,3 +79,12 @@ def test_limits_hold():
     moves = np.abs(np.diff(np.vstack([now, path]), axis=0)).sum(1)
     assert path.min() >= 0 and path.max() <= 0.15 + 1e-6 and path[:, 0].max() <= 0.12 + 1e-6
     assert path.sum(1).max() <= 0.75 + 1e-6 and moves.max() <= 0.5 + 1e-6
+
+
+def test_tail_limit_caps_the_mean_of_the_worst_days():
+    rng = np.random.default_rng(5)
+    r = rng.standard_t(3, (100, 4)) * 10
+    args = (np.zeros(4), np.full((1, 4), 10.0), [5], np.eye(4), 0.0, np.zeros(4), np.zeros(4), np.full(4, 0.15), 0.6, 0.75)
+    free, held = solve(*args)[0], solve(*args, scenarios=r, tail_limit=3.0)[0]
+    worst = lambda h: -np.sort(r @ h)[:5].mean()
+    assert worst(free) > 3.5 and worst(held) == pytest.approx(3.0, abs=1e-3)
