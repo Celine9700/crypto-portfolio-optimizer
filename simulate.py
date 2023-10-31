@@ -1,13 +1,139 @@
+"""Run one strategy day by day, charge the same realised costs to all of them, and write what happened for the ledger.
+
+A strategy only says which weights it wants. This file turns weights into whole lots, fills them at the 01:00 open, charges
+fees, half-spread and impact, forces out coins that stopped trading, and records every price, trade and funding payment.
+"""
+from dataclasses import dataclass
 from pathlib import Path
 import subprocess
 
 import numpy as np
+
+import optimize
+from forecast import covariance
 
 ROOT = Path(__file__).parent
 LOTS = 10 ** 6
 UNITS = 10 ** 8
 SMALLEST = 1e-4          # trades under 1 bp of equity are skipped
 MAINTENANCE = 0.05       # assumed maintenance margin, share of the short's mark value
+
+
+@dataclass(frozen=True)
+class Costs:
+    """Per leg, in basis points of the value traded. `impact` multiplies daily volatility times sqrt(size / day volume)."""
+    spot_fee: float = 5.0
+    perp_fee: float = 3.0
+    spot_spread: float = 1.0
+    perp_spread: float = 1.0
+    impact: float = 0.5
+    penalty: float = 50.0     # extra, on both legs, when a coin stops trading and must be closed
+
+    @property
+    def linear(self):
+        return self.spot_fee + self.perp_fee + self.spot_spread + self.perp_spread
+
+
+def expected_impact(panel, d, costs, equity):
+    """Coefficient k in k|x|^1.5, bp of equity, from trailing volume. Realised impact uses the day's own volume instead."""
+    volume = np.where(np.nan_to_num(panel.liquidity[d]) > 0, np.nan_to_num(panel.liquidity[d]), np.nan)
+    if np.isnan(volume).any():         # a coin that lost eligibility: use yesterday's thinner market
+        volume = np.where(np.isnan(volume), np.maximum(np.minimum(panel.volume_spot[d - 1], panel.volume_perp[d - 1]), 1e4), volume)
+    return 2 * costs.impact * np.nan_to_num(panel.spot_vol[d], nan=0.05) * 1e4 * np.sqrt(equity / volume)
+
+
+@dataclass
+class Result:
+    events: list
+    first: int
+    days: int
+    equity: np.ndarray
+    weights: np.ndarray        # holding after trading [day, coin]
+    lots: np.ndarray           # the same in contract lots, one row per day
+    trades: np.ndarray         # lots traded at each open, including the closing sale [day + 1, coin]
+    forced: list
+    solver_failures: int = 0
+
+
+def run(panel, strategy, begin, end, costs=Costs(), capital=1_000_000):
+    """Trade on rows begin to end-1 and close everything on row `end`."""
+    n = len(panel.symbols)
+    lots, cash, missed, forced = np.zeros(n, np.int64), float(capital), np.zeros(n, int), []
+    events, path, weights, held, trades = [f"C {capital * UNITS}"], [], [], [], []
+    settlements = [dict() for _ in range((end - begin) * 24 + 1)]
+    for i, table in enumerate(panel.events):
+        inside = (table[:, 0] > begin * 24 + 1) & (table[:, 0] <= end * 24 + 1)
+        for hour, rate, mark in table[inside]:
+            settlements[hour - begin * 24 - 1][i] = (int(rate), int(mark))
+    fixed = [int(round(x * 1e4)) for x in (costs.spot_fee, costs.perp_fee, costs.spot_spread, costs.perp_spread)]
+    strategy.reset()
+    for d in range(begin, end + 1):
+        hour = (panel.first + d) * 24 + 1
+        spot, perp = panel.spot[d], panel.perp[d]
+        # Bring yesterday's holding to today's opening prices.
+        active = np.flatnonzero(lots)
+        events += [f"V {hour} {i} {int(spot[i])} {int(perp[i])}" for i in active]
+        if d > begin:
+            cash += float(np.sum(lots[active] / LOTS * (last_perp[active] - perp[active]))) / UNITS
+            events.append(f"E {hour}")
+            path.append(cash + float(np.sum(lots[active] / LOTS * spot[active])) / UNITS)
+        # Decide with prices seen at 00:00.
+        seen = np.where(np.isfinite(panel.seen_spot[d]), panel.seen_spot[d], 0.0)
+        equity = cash + float(np.sum(lots / LOTS * seen)) / UNITS
+        now = lots / LOTS * seen / UNITS / equity
+        if d == end:
+            want = np.zeros(n)
+        else:
+            want = np.asarray(strategy.target(d, now, equity), float)
+        missed = np.where((lots > 0) & ~panel.open[d], missed + 1, 0)
+        gone = missed >= 2
+        with np.errstate(divide="ignore", invalid="ignore"):
+            wanted = np.where(want > 0, np.rint(want * equity / (seen / UNITS) * LOTS), 0)
+        change = np.where(np.abs(want - now) < SMALLEST, 0, np.nan_to_num(wanted).astype(np.int64) - lots)
+        change = np.where((want <= 0) & (lots > 0), -lots, change)
+        change = np.where(panel.open[d], change, 0)
+        if d == end:
+            change = -lots
+        change = np.where(gone, -lots, change)
+        for i in np.flatnonzero(change):
+            q = int(change[i])
+            value = np.array([abs(q) / LOTS * spot[i], abs(q) / LOTS * perp[i]]) / UNITS
+            volume = np.maximum([panel.volume_spot[d, i], panel.volume_perp[d, i]], 1e4)
+            sigma = np.nan_to_num(panel.spot_vol[d, i], nan=0.05)
+            impact = [int(round(x)) for x in costs.impact * sigma * np.sqrt(value / volume) * UNITS]
+            penalty = int(round(costs.penalty * 1e4)) if gone[i] or (d == end and not panel.open[d, i]) else 0
+            if penalty:
+                forced.append((int(panel.first + d), panel.symbols[i]))
+            rates = [*fixed, *impact, penalty]
+            events.append(f"T {hour} {i} {q} {int(spot[i])} {int(perp[i])} " + " ".join(map(str, rates)))
+            charge = value[0] * (rates[0] + rates[2] + rates[4] + penalty) + value[1] * (rates[1] + rates[3] + rates[5] + penalty)
+            cash -= np.sign(q) * value[0] + charge / UNITS
+        lots = lots + change
+        trades.append(change)
+        last_perp = perp
+        if d == end:
+            events.append(f"E {hour}")
+            path[-1] = cash
+            break
+        events.append(f"R {hour}")
+        value = lots / LOTS * spot / UNITS
+        weights.append(np.nan_to_num(value) / (cash + np.nansum(value)))
+        held.append(lots.copy())
+        active = np.flatnonzero(lots)
+        if len(active):
+            for h in range(24):
+                top = panel.high[d * 24 + 1 + h, active]
+                events += [f"M {hour + h} {i} {int(m)}" for i, m in zip(active, top) if np.isfinite(m)]
+                events.append(f"H {hour + h}")
+                for i, (rate, mark) in settlements[(d - begin) * 24 + 1 + h].items():
+                    if lots[i]:
+                        events.append(f"F {hour + h + 1} {i} {rate} {mark}")
+                        cash += lots[i] / LOTS * rate * mark / UNITS / UNITS
+    return Result(events, int(panel.first + begin), end - begin, np.array(path), np.array(weights), np.array(held), np.array(trades), forced,
+                  getattr(strategy, "failures", 0))
+
+
+COLUMNS = ("time", "equity", "spot", "perp", "funding", "fee", "spread", "impact", "penalty", "traded", "held", "shortfalls", "top_up")
 
 
 def executable():
@@ -26,3 +152,47 @@ def ledger_lines(events, folder, name="events", maintenance=MAINTENANCE):
     if done.returncode:
         raise RuntimeError(done.stderr)
     return done.stdout.splitlines()
+
+
+def account(result, folder, name="events", maintenance=MAINTENANCE):
+    """Daily table in dollars from the C++ book. The last two E records are one day (hold, then sell everything)."""
+    rows = [[int(x) for x in line.split()[1:]] for line in ledger_lines(result.events, folder, name, maintenance)]
+    if len(rows) == result.days + 1:
+        final = rows.pop()
+        rows[-1] = [final[0], final[1], *(a + b for a, b in zip(rows[-1][2:10], final[2:10])), rows[-1][10], *rows[-1][11:]]
+    table = {c: np.array([r[k] / (1 if c in ("time", "shortfalls") else 1e22) for r in rows]) for k, c in enumerate(COLUMNS)}
+    if not np.allclose(table["equity"], result.equity, rtol=1e-8, atol=1e-4):
+        raise RuntimeError("The simulator and the ledger disagree about equity")
+    return table
+
+
+# ---------------------------------------------------------------- strategies
+
+class Cash:
+    def __init__(self, panel):
+        self.zero = np.zeros(len(panel.symbols))
+
+    def reset(self):
+        pass
+
+    def target(self, d, now, equity):
+        return self.zero
+
+
+class Top:
+    """Equal dollars in the `count` eligible coins with the highest funding over the last day. None means all of them."""
+
+    def __init__(self, panel, count, gross):
+        self.panel, self.count, self.gross = panel, count, gross
+
+    def reset(self):
+        pass
+
+    def target(self, d, now, equity):
+        names = np.flatnonzero(self.panel.member[d])
+        if self.count:
+            names = names[np.argsort(-self.panel.funding[d, names], kind="stable")][:self.count]
+        want = np.zeros(len(now))
+        if len(names):
+            want[names] = self.gross / len(names)
+        return want
