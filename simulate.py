@@ -196,3 +196,44 @@ class Top:
         if len(names):
             want[names] = self.gross / len(names)
         return want
+
+
+class Switch:
+    """Five equal slots. Keep a coin unless moving is expected to gain more than both legs' costs plus a buffer.
+
+    `expected` holds the income expected from each coin over the assumed holding period, in bp [day, coin]. The plain rule uses
+    lagged average funding times the holding period.
+    """
+
+    def __init__(self, panel, expected, buffer, linear, slots=5, slot=0.15, gross_cap=0.75):
+        self.gross_cap = gross_cap
+        self.panel, self.expected, self.buffer, self.linear = panel, np.nan_to_num(expected), buffer, linear
+        self.slots, self.slot, self.log = slots, slot, []
+
+    def reset(self):
+        self.log = []
+
+    def target(self, d, now, equity):
+        gain = self.expected[d]
+        want = np.where(now > 0, now, 0.0)
+        want = np.where((want > 0) & ((want > self.slot * 4 / 3) | (want < self.slot * 2 / 3)), self.slot, want)
+        if want.sum() > self.gross_cap + 0.05:                # keep the collateral reserve after a rally
+            want *= self.gross_cap / want.sum()
+        one, switch = self.linear, 2 * self.linear          # in or out trades one pair, a switch trades two
+        for i in np.flatnonzero(want):                       # leave for cash
+            if -gain[i] > one + self.buffer:
+                want[i] = 0.0
+        ready = [i for i in np.argsort(-gain, kind="stable") if self.panel.member[d, i] and want[i] == 0]
+        for new in ready:
+            if np.count_nonzero(want) < self.slots:
+                if gain[new] > switch + self.buffer:         # in now and out later
+                    want[new] = self.slot
+                continue
+            worst = min(np.flatnonzero(want), key=lambda i: gain[i])
+            better = gain[new] - gain[worst]
+            taken = better > switch + self.buffer
+            self.log.append((d, int(worst), int(new), float(gain[worst]), float(gain[new]), switch, self.buffer, bool(taken)))
+            if not taken:
+                break
+            want[worst], want[new] = 0.0, self.slot
+        return want
