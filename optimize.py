@@ -13,16 +13,18 @@ SETTINGS = clarabel.DefaultSettings()
 SETTINGS.verbose = False
 
 
-def solve(now, forecast, lengths, covariance, risk, linear, impact, coin_cap, gross_cap, turnover_cap):
+def solve(now, forecast, lengths, covariance, risk, linear, impact, coin_cap, gross_cap, turnover_cap,
+          scenarios=None, tail_limit=None):
     """Weights for every step [step, coin]. `now` is the holding before trading.
 
     coin_cap may differ by coin. A coin that is no longer eligible gets a cap equal to its present weight.
+    scenarios [day, coin] and tail_limit add a cap on the mean loss of the worst 5% of days for the first step.
     """
     steps, n = forecast.shape
     size = steps * n
     curved = np.any(impact > 0)
     parts = 3 if curved else 2                         # h, |trade|, |trade|^1.5
-    extra = 0
+    extra = 0 if scenarios is None else 1 + len(scenarios)
     total = parts * size + extra
     eye, zero = sparse.identity(size, format="csc"), sparse.csc_matrix((size, size))
     difference = sparse.kron(sparse.diags([1.0, -1.0], [0, -1], shape=(steps, steps)), sparse.identity(n), format="csc")
@@ -42,6 +44,15 @@ def solve(now, forecast, lengths, covariance, risk, linear, impact, coin_cap, gr
                            sparse.csc_matrix((steps, (parts - 2) * size))])]
     bound = [start, -start, np.zeros(size), np.tile(coin_cap, steps), np.full(steps, gross_cap), np.full(steps, turnover_cap)]
     a = sparse.vstack(rows)
+    if extra:
+        days = len(scenarios)
+        a = sparse.hstack([a, sparse.csc_matrix((a.shape[0], extra))])
+        head = sparse.hstack([sparse.csc_matrix(-scenarios), sparse.csc_matrix((days, parts * size - n)),
+                              -np.ones((days, 1)), -sparse.identity(days)])
+        keep = sparse.hstack([sparse.csc_matrix((days, parts * size + 1)), -sparse.identity(days)])
+        mean = sparse.hstack([sparse.csc_matrix((1, parts * size)), np.ones((1, 1)), np.full((1, days), 1 / (0.05 * days))])
+        a = sparse.vstack([a, head, keep, mean])
+        bound += [np.zeros(2 * days), [tail_limit]]
     cones = [clarabel.NonnegativeConeT(a.shape[0])]
     if curved:
         # (w, 1, x) in the power cone with exponent 2/3 means w^(2/3) >= |x|, so w >= |x|^1.5.
