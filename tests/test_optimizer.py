@@ -5,6 +5,8 @@ import pytest
 from scipy.optimize import minimize
 
 from optimize import objective, solve
+from simulate import Costs, Optimizer, Switch, run
+from toy import market
 
 CAPS = dict(gross_cap=0.75, turnover_cap=0.5)
 
@@ -88,3 +90,31 @@ def test_tail_limit_caps_the_mean_of_the_worst_days():
     free, held = solve(*args)[0], solve(*args, scenarios=r, tail_limit=3.0)[0]
     worst = lambda h: -np.sort(r @ h)[:5].mean()
     assert worst(free) > 3.5 and worst(held) == pytest.approx(3.0, abs=1e-3)
+
+
+def test_switch_rule_keeps_a_coin_until_the_gain_covers_both_moves():
+    p = market(coins=6)
+    signal = np.tile([3.0, 3.0, 3.0, 3.0, 2.0, 0.0], (len(p.spot), 1))
+    now = np.array([0.15] * 5 + [0.0])
+    rule = Switch(p, signal * 10, buffer=5, linear=10)
+    rule.expected[50, 5] = 44                     # gains 24 bp over ten days, needs 25
+    assert np.allclose(rule.target(50, now, 1e6), now) and rule.log[-1][-1] is False
+    rule.expected[50, 5] = 46                     # gains 26 bp
+    assert np.allclose(rule.target(50, now, 1e6), [0.15] * 4 + [0, 0.15])
+
+
+def test_switch_rule_restores_the_collateral_reserve_after_a_rally():
+    p = market(coins=6)
+    rule = Switch(p, np.zeros((len(p.spot), 6)), buffer=5, linear=10)
+    assert np.allclose(rule.target(50, np.array([0.17] * 5 + [0.0]), 1e6), [0.15] * 5 + [0])
+    assert np.allclose(rule.target(50, np.array([0.155] * 5 + [0.0]), 1e6), [0.155] * 5 + [0])
+
+
+def test_cost_blind_control_pays_the_same_realised_costs():
+    p = market()
+    forecast = np.repeat(np.nan_to_num(p.funding)[:, :, None] * 1e4, 2, axis=2)
+    make = lambda aware: Optimizer(p, forecast, [1, 3], 0.01, Costs(), aware=aware, turnover_cap=0.5)
+    blind, aware = (run(p, make(a), 65, 100) for a in (False, True))
+    trades = lambda r: [e.split() for e in r.events if e[0] == "T"]
+    assert len(trades(blind)) > len(trades(aware))
+    assert {tuple(t[6:10]) for t in trades(blind) + trades(aware)} == {("50000", "30000", "10000", "10000")}
