@@ -68,3 +68,33 @@ def test_a_delisted_coin_is_closed_at_its_last_price_with_a_penalty(tmp_path):
     assert len(exits) == 1 and exits[0][-1] == "500000" and int(exits[0][4]) == int(p.spot[79, 0])
     assert result.lots[80 - 65, 0] > 0 and result.lots[81 - 65, 0] == 0
     assert account(result, tmp_path)["penalty"].sum() < 0
+
+
+def perturb(p, day):
+    """Change everything that happens after 00:00 of `day`."""
+    rng = np.random.default_rng(0)
+    for name in ("spot", "perp", "perp_late", "volume_spot", "volume_perp"):
+        getattr(p, name)[day:] *= rng.uniform(0.5, 2, getattr(p, name)[day:].shape)
+    for name in ("seen_spot", "seen_perp", "funding", "basis", "basis_mean", "spot_vol", "hedge_vol", "liquidity"):
+        getattr(p, name)[day + 1:] *= rng.uniform(0.5, 2, getattr(p, name)[day + 1:].shape)
+    p.hedged[day - 1:] = rng.normal(0, 0.05, p.hedged[day - 1:].shape)     # yesterday's return ends at 01:00 today
+
+
+def test_changing_the_future_does_not_change_a_past_decision():
+    day, buckets = 110, [(0, 1), (1, 3)]
+    wants = []
+    for change in (False, True):
+        p = market(days=160)
+        if change:
+            perturb(p, day)
+        plan = ridge(p, buckets, 0.1, warmup=80)
+        now = np.array([0.1, 0.1, 0, 0, 0.05, 0])
+        made = [Optimizer(p, plan, [1, 2], 0.01, Costs()), Optimizer(p, plan, [1, 2], 0.01, Costs(), aware=False, method="ewma"),
+                Switch(p, lagged_funding(p, 3) * 7, 2, 10), Top(p, 2, 0.75)]
+        wants.append([s.target(day, now, 1e6) for s in made] + [plan[80:day + 1], covariance(p, day, np.arange(6), "shrinkage")])
+    for before, after in zip(*wants):
+        assert np.array_equal(before, after)
+    # The same change must reach later days, otherwise this test would prove nothing.
+    p, q = market(days=160), market(days=160)
+    perturb(q, day)
+    assert not np.allclose(ridge(p, buckets, 0.1, warmup=80)[day + 31:], ridge(q, buckets, 0.1, warmup=80)[day + 31:])
