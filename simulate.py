@@ -237,3 +237,44 @@ class Switch:
                 break
             want[worst], want[new] = 0.0, self.slot
         return want
+
+
+class Optimizer:
+    """Receding horizon: plan several steps, trade the first, look again tomorrow. One step gives the single-period version."""
+
+    def __init__(self, panel, forecast, lengths, risk, costs, aware=True, method="shrinkage", coin_cap=0.15, gross_cap=0.75,
+                 turnover_cap=0.5, tail_limit=None):
+        self.panel, self.forecast, self.lengths, self.risk, self.costs, self.aware = panel, forecast, lengths, risk, costs, aware
+        self.method, self.coin_cap, self.gross_cap, self.turnover_cap, self.tail_limit = method, coin_cap, gross_cap, turnover_cap, tail_limit
+        self.failures = 0
+
+    def reset(self):
+        self.failures = 0
+
+    def problem(self, d, now, equity):
+        """Everything the solver needs on day d, for the coins that are eligible or held."""
+        p = self.panel
+        names = np.flatnonzero((p.member[d] | (now > 0)) & np.isfinite(self.forecast[d]).all(1))
+        cap = np.where(p.member[d, names], np.maximum(self.coin_cap, 0), np.minimum(now[names], self.coin_cap))
+        linear = np.full(len(names), self.costs.linear if self.aware else 0.0)
+        impact = expected_impact(p, d, self.costs, equity)[names] if self.aware else np.zeros(len(names))
+        spread = covariance(p, d, names, self.method)
+        more = {}
+        if self.tail_limit is not None:
+            r = np.nan_to_num(p.hedged[max(d - 91, 0):d - 1, names]) * 1e4
+            more = dict(scenarios=r, tail_limit=self.tail_limit)
+        return names, dict(now=now[names], forecast=self.forecast[d, names].T, lengths=self.lengths, covariance=spread, risk=self.risk,
+                           linear=linear, impact=impact, coin_cap=cap, gross_cap=self.gross_cap, turnover_cap=self.turnover_cap, **more)
+
+    def target(self, d, now, equity):
+        names, problem = self.problem(d, now, equity)
+        want = np.zeros(len(now))
+        if not len(names):
+            return want
+        try:
+            first = optimize.solve(**problem)[0]
+        except ArithmeticError:
+            self.failures += 1
+            return now
+        want[names] = np.where(first < SMALLEST, 0.0, first)
+        return want
