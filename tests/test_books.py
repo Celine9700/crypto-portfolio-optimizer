@@ -98,3 +98,27 @@ def test_changing_the_future_does_not_change_a_past_decision():
     p, q = market(days=160), market(days=160)
     perturb(q, day)
     assert not np.allclose(ridge(p, buckets, 0.1, warmup=80)[day + 31:], ridge(q, buckets, 0.1, warmup=80)[day + 31:])
+
+
+def test_universe_ignores_today_and_waits_90_days():
+    volume = np.full((200, 3), 1e6)
+    volume[:50, 1] = 0                                 # listed on day 50
+    volume[150:, 2] = 0                                # stops trading on day 150
+    member, _ = rank(volume, volume, [True, False, True], [True, False, True])
+    assert not member[:140, 1].any() and member[140:, 1].all()
+    assert member[150, 2] and not member[151:, 2].any()   # on day 150 nobody can know yet
+    later = volume.copy()
+    later[120:] *= np.random.default_rng(0).uniform(0, 9, later[120:].shape)
+    assert np.array_equal(rank(later, later, [True] * 3, [True] * 3)[0][:121], rank(volume, volume, [True] * 3, [True] * 3)[0][:121])
+
+
+def test_a_long_gap_restarts_the_listing_clock():
+    v = np.ones(60)
+    v[20:23] = 0
+    assert listing_age(v, False)[-1] == 59
+    v[20:40] = 0                                       # as when LUNA was replaced by a new coin with the same ticker
+    assert listing_age(v, False)[-1] == 19
+
+
+def test_last_price_is_carried_over_empty_bars():
+    assert carry_forward(np.array([1.0, 9, 9, 2]), np.array([True, False, False, True])).tolist() == [1, 1, 1, 2]
