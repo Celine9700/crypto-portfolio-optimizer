@@ -27,3 +27,36 @@ def summary(table, capital, maximum_names=None):
                bp_per_day={k: share(k) for k in ("spot", "perp", "funding", "fee", "spread", "impact", "penalty")})
     out["bp_per_day"]["basis"] = out["bp_per_day"]["spot"] + out["bp_per_day"]["perp"]
     return out
+
+
+def block_means(x, block, draws, seed):
+    """Means of circular block-bootstrap samples."""
+    rng = np.random.default_rng(seed)
+    n = len(x)
+    count = int(np.ceil(n / block))
+    starts = rng.integers(0, n, (draws, count))
+    total = np.concatenate([[0], np.cumsum(np.concatenate([x, x[:block]]))])
+    full = total[starts + block] - total[starts]
+    last = n - (count - 1) * block
+    full[:, -1] = total[starts[:, -1] + last] - total[starts[:, -1]]
+    return full.sum(1) / n
+
+
+def compare(a, b, block=10, draws=20_000, seed=7, level=0.95):
+    """Mean of a - b with a percentile interval and a two-sided p-value from the centred bootstrap."""
+    d = np.asarray(a) - np.asarray(b)
+    means = block_means(d, block, draws, seed)
+    tail = (1 - level) / 2
+    low, high = np.quantile(means, [tail, 1 - tail])
+    p = (1 + np.count_nonzero(np.abs(means - d.mean()) >= abs(d.mean()))) / (draws + 1)
+    return dict(mean_bp=float(d.mean()), low=float(low), high=float(high), p=float(p), se=float(means.std()), days=len(d))
+
+
+def holm(p_values):
+    """Holm-adjusted p-values, in the same order."""
+    order = np.argsort(p_values)
+    out, running = np.empty(len(order)), 0.0
+    for rank, i in enumerate(order):
+        running = max(running, min(1.0, (len(order) - rank) * p_values[i]))
+        out[i] = running
+    return out.tolist()
