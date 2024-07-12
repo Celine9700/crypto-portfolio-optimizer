@@ -1,0 +1,69 @@
+"""Read spot and perpetual candles from the public archive."""
+from concurrent.futures import ThreadPoolExecutor
+import csv
+from datetime import date, timedelta
+import hashlib
+import http.client
+import io
+import json
+from pathlib import Path
+import re
+import sys
+import threading
+import time
+import urllib.parse
+import zipfile
+
+import polars as pl
+
+DATA = Path(__file__).parent / "data"
+LISTING = "https://s3-ap-northeast-1.amazonaws.com/data.binance.vision?delimiter=/&prefix={}&marker={}"
+FILES = "https://data.binance.vision/"
+FIRST, LAST = "2021-10", "2024-06"   # months; the first quarter only fills trailing windows
+ROOT = {"spot": "data/spot/monthly/klines/", "perp": "data/futures/um/monthly/klines/",
+        "mark": "data/futures/um/monthly/markPriceKlines/", "funding": "data/futures/um/monthly/fundingRate/"}
+
+# Perpetual contracts quoted per 1,000 (or 1,000,000) coins whose spot market uses the plain name.
+MULTIPLIER = re.compile(r"^(1000000|1000)(?=[A-Z])")
+# Perpetuals whose ticker differs from the spot ticker of the same coin.
+OTHER_NAME = {"LUNA2USDT": "LUNAUSDT", "DODOXUSDT": "DODOUSDT"}
+# Dollar tokens, gold tokens and wrapped coins. None of them is a crypto price exposure of its own.
+EXCLUDED = {"USDCUSDT", "USTCUSDT", "FDUSDUSDT", "TUSDUSDT", "BUSDUSDT", "USDPUSDT", "DAIUSDT", "EURUSDT", "GBPUSDT",
+            "AUDUSDT", "PAXGUSDT", "XAUTUSDT", "WBTCUSDT", "WBETHUSDT", "FRAXUSDT", "USDEUSDT"}
+
+
+LOCAL = threading.local()
+
+
+def get(url, tries=7):
+    """Read a public URL over a connection that each thread keeps open."""
+    host, path = url.removeprefix("https://").split("/", 1)
+    open_connections = LOCAL.__dict__.setdefault("open", {})
+    for attempt in range(tries):
+        try:
+            if host not in open_connections:
+                open_connections[host] = http.client.HTTPSConnection(host, timeout=60)
+            open_connections[host].request("GET", "/" + path, headers={"User-Agent": "Mozilla/5.0"})
+            response = open_connections[host].getresponse()
+            body = response.read()
+            if response.status == 200:
+                return body
+            if response.status == 404:
+                return None
+            time.sleep(2 ** attempt * (5 if response.status in (418, 429) else 1))
+        except (OSError, http.client.HTTPException):
+            broken = open_connections.pop(host, None)
+            if broken:
+                broken.close()
+            time.sleep(attempt)
+    raise RuntimeError(f"Gave up on {url}")
+
+
+def listing(prefix):
+    marker, found = "", []
+    while True:
+        text = get(LISTING.format(urllib.parse.quote(prefix), urllib.parse.quote(marker))).decode()
+        found += re.findall(r"<CommonPrefixes><Prefix>(.*?)</Prefix>", text) + re.findall(r"<Key>(.*?)</Key>", text)
+        if "<IsTruncated>true" not in text:
+            return found
+        marker = re.findall(r"<NextMarker>(.*?)</NextMarker>", text)[0]
