@@ -67,3 +67,22 @@ def listing(prefix):
         if "<IsTruncated>true" not in text:
             return found
         marker = re.findall(r"<NextMarker>(.*?)</NextMarker>", text)[0]
+
+
+def spot_name(perp):
+    """Spot symbol and coins per contract unit for a perpetual symbol."""
+    match = MULTIPLIER.match(perp)
+    return (perp[match.end():], int(match[1])) if match else (perp, 1)
+
+
+def pairs():
+    """Every perpetual, live or delisted, that has a spot market in the archive."""
+    spot = {p.split("/")[-2] for p in listing(ROOT["spot"])}
+    perp = {p.split("/")[-2] for p in listing(ROOT["perp"]) if p.endswith("USDT/")}
+    found = {}
+    for symbol in sorted(perp):
+        for name, multiple in ((symbol, 1), spot_name(symbol), (OTHER_NAME.get(symbol), 1)):
+            if name in spot and symbol not in EXCLUDED and name not in EXCLUDED:
+                found[symbol] = [name, multiple]
+                break
+    return found
