@@ -86,3 +86,29 @@ def pairs():
                 found[symbol] = [name, multiple]
                 break
     return found
+
+
+def rows(blob):
+    archive = zipfile.ZipFile(io.BytesIO(blob))
+    lines = csv.reader(io.TextIOWrapper(archive.open(archive.namelist()[0]), "utf-8"))
+    return [r for r in lines if r and r[0].isdigit()]
+
+
+def milliseconds(text):
+    return int(text)
+
+
+def months_available(prefix):
+    keys = [k for k in listing(prefix) if k.endswith(".zip")]
+    return [k for k in keys if FIRST <= k[-11:-4] <= LAST], min((k[-11:-4] for k in keys), default=None)
+
+
+def verified(key):
+    url = FILES + urllib.parse.quote(key)
+    blob, check = get(url), get(url + ".CHECKSUM")
+    if blob is None or check is None:
+        raise RuntimeError(f"Missing file or checksum for {key}")
+    digest = hashlib.sha256(blob).hexdigest()
+    if digest != check.split()[0].decode():
+        raise RuntimeError(f"Checksum mismatch for {key}")
+    return blob, digest
