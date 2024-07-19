@@ -112,3 +112,36 @@ def verified(key):
     if digest != check.split()[0].decode():
         raise RuntimeError(f"Checksum mismatch for {key}")
     return blob, digest
+
+
+def save(kind, folder, symbol, interval):
+    """One symbol, one market: all months into one parquet file, with a list of file digests beside it."""
+    target = DATA / folder / f"{symbol}.parquet"
+    if target.exists():
+        return 0
+    prefix = f"{ROOT[kind]}{symbol}/" + (f"{interval}/" if kind != "funding" else "")
+    keys, first = months_available(prefix)
+    table, digests = [], {}
+
+    def add(key):
+        blob, digests[key] = verified(key)
+        for r in rows(blob):
+            if kind == "funding":
+                table.append((milliseconds(r[0]), r[2], int(r[1])))
+            elif kind == "mark":
+                table.append((milliseconds(r[0]), r[1], r[2], r[4]))
+            else:
+                table.append((milliseconds(r[0]), r[1], r[4], float(r[7])))
+
+    for key in keys:
+        add(key)
+    # Prices stay as text so the ledger can use the exact published decimals.
+    names = {"funding": ["time", "rate", "hours"], "mark": ["time", "open", "high", "close"]}.get(
+        kind, ["time", "open", "close", "quote_volume"])
+    kinds = {"time": pl.Int64, "hours": pl.Int32, "quote_volume": pl.Float64}
+    frame = pl.DataFrame(table, schema={n: kinds.get(n, pl.String) for n in names}, orient="row")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    frame.unique("time", keep="first").sort("time").write_parquet(target.with_suffix(".part"))
+    target.with_suffix(".json").write_text(json.dumps({"first_month": first, "files": digests}), encoding="utf-8")
+    target.with_suffix(".part").replace(target)          # an interrupted run never leaves half a file
+    return len(keys)
