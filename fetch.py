@@ -1,0 +1,147 @@
+"""Read spot and perpetual candles from the public archive."""
+from concurrent.futures import ThreadPoolExecutor
+import csv
+from datetime import date, timedelta
+import hashlib
+import http.client
+import io
+import json
+from pathlib import Path
+import re
+import sys
+import threading
+import time
+import urllib.parse
+import zipfile
+
+import polars as pl
+
+DATA = Path(__file__).parent / "data"
+LISTING = "https://s3-ap-northeast-1.amazonaws.com/data.binance.vision?delimiter=/&prefix={}&marker={}"
+FILES = "https://data.binance.vision/"
+FIRST, LAST = "2021-10", "2024-06"   # months; the first quarter only fills trailing windows
+ROOT = {"spot": "data/spot/monthly/klines/", "perp": "data/futures/um/monthly/klines/",
+        "mark": "data/futures/um/monthly/markPriceKlines/", "funding": "data/futures/um/monthly/fundingRate/"}
+
+# Perpetual contracts quoted per 1,000 (or 1,000,000) coins whose spot market uses the plain name.
+MULTIPLIER = re.compile(r"^(1000000|1000)(?=[A-Z])")
+# Perpetuals whose ticker differs from the spot ticker of the same coin.
+OTHER_NAME = {"LUNA2USDT": "LUNAUSDT", "DODOXUSDT": "DODOUSDT"}
+# Dollar tokens, gold tokens and wrapped coins. None of them is a crypto price exposure of its own.
+EXCLUDED = {"USDCUSDT", "USTCUSDT", "FDUSDUSDT", "TUSDUSDT", "BUSDUSDT", "USDPUSDT", "DAIUSDT", "EURUSDT", "GBPUSDT",
+            "AUDUSDT", "PAXGUSDT", "XAUTUSDT", "WBTCUSDT", "WBETHUSDT", "FRAXUSDT", "USDEUSDT"}
+
+
+LOCAL = threading.local()
+
+
+def get(url, tries=7):
+    """Read a public URL over a connection that each thread keeps open."""
+    host, path = url.removeprefix("https://").split("/", 1)
+    open_connections = LOCAL.__dict__.setdefault("open", {})
+    for attempt in range(tries):
+        try:
+            if host not in open_connections:
+                open_connections[host] = http.client.HTTPSConnection(host, timeout=60)
+            open_connections[host].request("GET", "/" + path, headers={"User-Agent": "Mozilla/5.0"})
+            response = open_connections[host].getresponse()
+            body = response.read()
+            if response.status == 200:
+                return body
+            if response.status == 404:
+                return None
+            time.sleep(2 ** attempt * (5 if response.status in (418, 429) else 1))
+        except (OSError, http.client.HTTPException):
+            broken = open_connections.pop(host, None)
+            if broken:
+                broken.close()
+            time.sleep(attempt)
+    raise RuntimeError(f"Gave up on {url}")
+
+
+def listing(prefix):
+    marker, found = "", []
+    while True:
+        text = get(LISTING.format(urllib.parse.quote(prefix), urllib.parse.quote(marker))).decode()
+        found += re.findall(r"<CommonPrefixes><Prefix>(.*?)</Prefix>", text) + re.findall(r"<Key>(.*?)</Key>", text)
+        if "<IsTruncated>true" not in text:
+            return found
+        marker = re.findall(r"<NextMarker>(.*?)</NextMarker>", text)[0]
+
+
+def spot_name(perp):
+    """Spot symbol and coins per contract unit for a perpetual symbol."""
+    match = MULTIPLIER.match(perp)
+    return (perp[match.end():], int(match[1])) if match else (perp, 1)
+
+
+def pairs():
+    """Every perpetual, live or delisted, that has a spot market in the archive."""
+    spot = {p.split("/")[-2] for p in listing(ROOT["spot"])}
+    perp = {p.split("/")[-2] for p in listing(ROOT["perp"]) if p.endswith("USDT/")}
+    found = {}
+    for symbol in sorted(perp):
+        for name, multiple in ((symbol, 1), spot_name(symbol), (OTHER_NAME.get(symbol), 1)):
+            if name in spot and symbol not in EXCLUDED and name not in EXCLUDED:
+                found[symbol] = [name, multiple]
+                break
+    return found
+
+
+def rows(blob):
+    archive = zipfile.ZipFile(io.BytesIO(blob))
+    lines = csv.reader(io.TextIOWrapper(archive.open(archive.namelist()[0]), "utf-8"))
+    return [r for r in lines if r and r[0].isdigit()]
+
+
+def milliseconds(text):
+    return int(text)
+
+
+def months_available(prefix):
+    keys = [k for k in listing(prefix) if k.endswith(".zip")]
+    return [k for k in keys if FIRST <= k[-11:-4] <= LAST], min((k[-11:-4] for k in keys), default=None)
+
+
+def verified(key):
+    url = FILES + urllib.parse.quote(key)
+    blob, check = get(url), get(url + ".CHECKSUM")
+    if blob is None or check is None:
+        raise RuntimeError(f"Missing file or checksum for {key}")
+    digest = hashlib.sha256(blob).hexdigest()
+    if digest != check.split()[0].decode():
+        raise RuntimeError(f"Checksum mismatch for {key}")
+    return blob, digest
+
+
+def save(kind, folder, symbol, interval):
+    """One symbol, one market: all months into one parquet file, with a list of file digests beside it."""
+    target = DATA / folder / f"{symbol}.parquet"
+    if target.exists():
+        return 0
+    prefix = f"{ROOT[kind]}{symbol}/" + (f"{interval}/" if kind != "funding" else "")
+    keys, first = months_available(prefix)
+    table, digests = [], {}
+
+    def add(key):
+        blob, digests[key] = verified(key)
+        for r in rows(blob):
+            if kind == "funding":
+                table.append((milliseconds(r[0]), r[2], int(r[1])))
+            elif kind == "mark":
+                table.append((milliseconds(r[0]), r[1], r[2], r[4]))
+            else:
+                table.append((milliseconds(r[0]), r[1], r[4], float(r[7])))
+
+    for key in keys:
+        add(key)
+    # Prices stay as text so the ledger can use the exact published decimals.
+    names = {"funding": ["time", "rate", "hours"], "mark": ["time", "open", "high", "close"]}.get(
+        kind, ["time", "open", "close", "quote_volume"])
+    kinds = {"time": pl.Int64, "hours": pl.Int32, "quote_volume": pl.Float64}
+    frame = pl.DataFrame(table, schema={n: kinds.get(n, pl.String) for n in names}, orient="row")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    frame.unique("time", keep="first").sort("time").write_parquet(target.with_suffix(".part"))
+    target.with_suffix(".json").write_text(json.dumps({"first_month": first, "files": digests}), encoding="utf-8")
+    target.with_suffix(".part").replace(target)          # an interrupted run never leaves half a file
+    return len(keys)
