@@ -135,6 +135,14 @@ def save(kind, folder, symbol, interval):
 
     for key in keys:
         add(key)
+    if kind != "funding" and table:
+        # A few monthly files lack up to three days that the daily files have. Longer gaps are real halts.
+        have = sorted({r[0] // 86_400_000 for r in table})
+        for d in [d for a, b in zip(have, have[1:]) if b - a <= 6 for d in range(a + 1, b)]:
+            text = (date(1970, 1, 1) + timedelta(days=d)).isoformat()
+            key = f"{prefix.replace('/monthly/', '/daily/')}{symbol}-{interval}-{text}.zip"
+            if get(FILES + urllib.parse.quote(key) + ".CHECKSUM"):
+                add(key)
     # Prices stay as text so the ledger can use the exact published decimals.
     names = {"funding": ["time", "rate", "hours"], "mark": ["time", "open", "high", "close"]}.get(
         kind, ["time", "open", "close", "quote_volume"])

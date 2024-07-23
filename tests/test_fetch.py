@@ -35,6 +35,12 @@ def archive(tmp_path, monkeypatch):
     return files
 
 
+def test_days_missing_from_a_monthly_file_come_from_daily_files(archive, tmp_path):
+    fetch.save("perp", "perp_1h", "AUSDT", "1h")
+    time = pl.read_parquet(tmp_path / "perp_1h/AUSDT.parquet")["time"].to_numpy()
+    assert len(time) == 59 * 24 and set(time[1:] - time[:-1]) == {3_600_000}
+
+
 def test_a_wrong_checksum_stops_the_download(archive):
     key = next(k for k in archive if k.endswith("02.zip"))
     archive[key] += b"x"
