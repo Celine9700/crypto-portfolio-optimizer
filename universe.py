@@ -55,3 +55,22 @@ def daily(folder, symbol):
     volume[index[keep]] = frame["quote_volume"].to_numpy()[keep]
     first = json.loads((DATA / folder / f"{symbol}.json").read_text(encoding="utf-8"))["first_month"]
     return volume, first is not None and first < "2021-10"
+
+
+def main():
+    pairs = json.loads((DATA / "pairs.json").read_text(encoding="utf-8"))
+    symbols = sorted(pairs)
+    perp = [daily("perp_1d", s) for s in symbols]
+    spot = [daily("spot_1d", pairs[s][0]) for s in symbols]
+    volumes = [np.stack([x[0] for x in side], axis=1) for side in (spot, perp)]
+    member, liquidity = rank(*volumes, [x[1] for x in spot], [x[1] for x in perp])
+    member[:92] = False    # nothing is decided before 2022-01-01
+    d, i = np.nonzero(member)
+    pl.DataFrame({"day": d + START, "symbol": [symbols[k] for k in i], "liquidity": liquidity[d, i]}).write_parquet(DATA / "universe.parquet")
+    ever = sorted({symbols[k] for k in i})
+    (DATA / "ever_eligible.json").write_text(json.dumps(ever, ensure_ascii=False), encoding="utf-8")
+    print(len(symbols), "pairs,", len(ever), "ever eligible,", member.sum(), "coin days, fewest per day", member[92:].sum(1).min())
+
+
+if __name__ == "__main__":
+    main()
