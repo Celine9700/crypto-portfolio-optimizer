@@ -1,4 +1,10 @@
-"""Read spot and perpetual candles from the public archive."""
+"""Download Binance public archive files, check every published SHA-256 and store tidy parquet files.
+
+  python fetch.py daily     1d candles for every coin that ever had both a spot and a perpetual market
+  python fetch.py hourly    1h spot, perpetual and mark candles plus funding for coins that ever qualified
+
+Nothing here needs an account. Files are read in memory and only parquet is written, under data/.
+"""
 from concurrent.futures import ThreadPoolExecutor
 import csv
 from datetime import date, timedelta
@@ -153,3 +159,32 @@ def save(kind, folder, symbol, interval):
     target.with_suffix(".json").write_text(json.dumps({"first_month": first, "files": digests}), encoding="utf-8")
     target.with_suffix(".part").replace(target)          # an interrupted run never leaves half a file
     return len(keys)
+
+
+def run(jobs):
+    done = files = 0
+    with ThreadPoolExecutor(24) as pool:
+        for count in pool.map(lambda job: save(*job), jobs):
+            done, files = done + 1, files + count
+            if done % 50 == 0:
+                print(f"{done}/{len(jobs)} series, {files} files", flush=True)
+    print(f"finished {done} series, {files} new files", flush=True)
+
+
+def main(stage):
+    DATA.mkdir(exist_ok=True)
+    catalog = DATA / "pairs.json"
+    if stage == "daily":
+        if not catalog.exists():
+            catalog.write_text(json.dumps(pairs(), indent=1, ensure_ascii=False), encoding="utf-8")
+        found = json.loads(catalog.read_text(encoding="utf-8"))
+        run([("perp", "perp_1d", s, "1d") for s in found] + [("spot", "spot_1d", s, "1d") for s in sorted({v[0] for v in found.values()})])
+    else:
+        found = json.loads(catalog.read_text(encoding="utf-8"))
+        chosen = json.loads((DATA / "ever_eligible.json").read_text(encoding="utf-8"))
+        run([job for s in chosen for job in (("perp", "perp_1h", s, "1h"), ("spot", "spot_1h", found[s][0], "1h"),
+                                             ("mark", "mark_1h", s, "1h"), ("funding", "funding", s, ""))])
+
+
+if __name__ == "__main__":
+    main(sys.argv[1])
