@@ -5,8 +5,17 @@ price of the 01:00 hourly bar. The holding then runs to the 01:00 open of day d+
 """
 from dataclasses import dataclass, field
 from datetime import date, timedelta
+import json
+from pathlib import Path
 
 import numpy as np
+import polars as pl
+
+from universe import START, daily
+
+DATA = Path(__file__).parent / "data"
+HOUR = 3_600_000
+UNITS = 10 ** 8
 
 
 def day(text):
@@ -59,3 +68,28 @@ def trailing(values, window, function):
     if len(values) >= window:
         out[window - 1:] = function(np.lib.stride_tricks.sliding_window_view(values, window), axis=1)
     return out
+
+
+def coin(symbol, spot_symbol, multiple, first, hours):
+    """Hourly arrays for one coin, cut off after `hours` hours."""
+    begin = first * 24
+
+    def load(folder, name, columns):
+        frame = pl.read_parquet(DATA / folder / f"{name}.parquet")
+        at = (frame["time"].to_numpy() + HOUR // 2) // HOUR - begin    # funding stamps can be a few ms late
+        keep = (at >= 0) & (at < hours)
+        out = []
+        for c in columns:
+            full = np.full(hours, np.nan)
+            full[at[keep]] = frame[c].cast(pl.Float64).to_numpy()[keep]
+            out.append(full)
+        return out
+
+    so, sc, sv = load("spot_1h", spot_symbol, ("open", "close", "quote_volume"))
+    po, pc, pv = load("perp_1h", symbol, ("open", "close", "quote_volume"))
+    mo, mh = load("mark_1h", symbol, ("open", "high"))
+    rate = load("funding", symbol, ("rate",))[0]
+    # A contract unit is `multiple` coins, so spot prices are quoted per contract unit.
+    so, sc = (np.rint(x * UNITS) * multiple for x in (so, sc))
+    po, pc, mo, mh = (np.rint(x * UNITS) for x in (po, pc, mo, mh))
+    return so, sc, np.nan_to_num(sv), po, pc, np.nan_to_num(pv), mo, mh, np.rint(rate * UNITS)
