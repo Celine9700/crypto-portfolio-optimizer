@@ -43,3 +43,16 @@ def data(tmp_path, monkeypatch):
     monkeypatch.setattr(panel, "DATA", tmp_path)
     monkeypatch.setattr(universe, "DATA", tmp_path)
     return tmp_path
+
+
+def test_multiplier_makes_the_two_legs_match(data):
+    path, perp = write(data)
+    p = panel.build(stop="2022-03-02")
+    s, f = p.spot[:, 0] / panel.UNITS, p.perp[:, 0] / panel.UNITS
+    assert s == pytest.approx(np.round(path[np.arange(60) * 24 + 1], 8) * 1000)
+    assert p.basis[5, 0] == pytest.approx(5e-4, abs=1e-6)
+    # Day 10 by hand: three settlements at 08:00, 16:00 and 00:00 on the mark, and the 01:00 to 01:00 price changes.
+    marks = [np.round(perp[10 * 24 + h], 8) for h in (8, 16, 24)]
+    expected = (s[11] - s[10] - f[11] + f[10] + 0.0002 * sum(marks)) / s[10]
+    assert p.hedged[10, 0] == pytest.approx(expected, rel=1e-9)
+    assert p.funding[10, 0] == pytest.approx(0.0006)
