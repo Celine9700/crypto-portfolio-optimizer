@@ -148,5 +148,11 @@ def build(start="2022-01-01", stop="2024-07-01"):
         # Settlements after this 01:00 and up to and including the next one belong to this day's holder.
         income = cash[midnight[1:] + 2] - cash[midnight[:-1] + 2]
         table["hedged"][:-1, i] = (np.diff(s) - np.diff(p) + income) / s[:-1]
-        high[:, i] = mh
+        absent = ~np.isfinite(mh) & np.isfinite(traded)
+        notes["mark_hours_missing"] += int((absent & (pv > 0)).sum())
+        high[:, i] = np.where(np.isfinite(mh), mh, traded)
+        odd = member[:, i] & ~(np.abs(table["basis"][:, i]) < 0.2)
+        if odd.any():      # two legs a fifth apart are not the same thing, or are not both trading
+            notes["dropped_for_price_mismatch"][symbol] = int(odd.sum())
+            member[odd, i] = False
     return Panel(first, symbols, open=opened, member=member, high=high, events=events, notes=notes, **table)
