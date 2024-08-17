@@ -56,3 +56,14 @@ def test_multiplier_makes_the_two_legs_match(data):
     expected = (s[11] - s[10] - f[11] + f[10] + 0.0002 * sum(marks)) / s[10]
     assert p.hedged[10, 0] == pytest.approx(expected, rel=1e-9)
     assert p.funding[10, 0] == pytest.approx(0.0006)
+
+
+def test_later_files_do_not_change_what_was_known(data):
+    write(data)
+    before = panel.build(stop="2022-03-02")
+    write(data, change_after=40 * 24 + 1)            # the 00:00 settlement and price of day 40 stay
+    after = panel.build(stop="2022-03-02")
+    for name in ("seen_spot", "seen_perp", "funding", "basis", "basis_mean", "spot_vol", "hedge_vol", "liquidity", "member"):
+        assert np.array_equal(getattr(before, name)[:41], getattr(after, name)[:41], equal_nan=name != "member"), name
+    assert np.array_equal(before.hedged[:39], after.hedged[:39])       # day 39 ends at 01:00 of day 40
+    assert not np.allclose(before.seen_spot[41:], after.seen_spot[41:])
