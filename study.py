@@ -43,3 +43,28 @@ class Forecasts:
             else:
                 self.made[key] = np.repeat(lagged_funding(self.panel, int(value))[:, :, None], len(buckets), axis=2)
         return self.made[key]
+
+
+def build(name, panel, forecasts, choice, costs):
+    """A strategy by name. `choice` holds the settings picked on the development period."""
+    if name == "cash":
+        return Cash(panel)
+    if name == "equal weight":
+        return Top(panel, None, choice["gross_cap"])
+    if name == "top two":
+        return Top(panel, 2, choice["gross_cap"])
+    if name == "switch":
+        c = choice["switch"]
+        return Switch(panel, lagged_funding(panel, c["days"]) * c["hold"], c["buffer"], costs.linear)
+    if name == "forecast switch":        # the same rule reading the optimizer's kind of forecast instead of lagged funding
+        c = choice["forecast_switch"]
+        expected = forecasts.get(tuple(c["forecast"]), c["buckets"]) @ np.array(lengths(c["buckets"]), float)
+        return Switch(panel, expected, c["buffer"], costs.linear)
+    c = choice[{"single-period": "single", "multi-period, changing forecast": "changing"}.get(name, "multi")]
+    limits = dict(method=choice["covariance"], coin_cap=choice["coin_cap"], gross_cap=choice["gross_cap"], turnover_cap=choice["turnover_cap"])
+    kind = tuple(c["forecast"])
+    if name == "single-period":
+        return Optimizer(panel, forecasts.get(kind, [(0, 1)]), [c["hold"]], c["risk"], costs, **limits)
+    plan = forecasts.get(kind, c["buckets"])
+    return Optimizer(panel, plan, lengths(c["buckets"]), c["risk"], costs, aware=name != "cost-blind",
+                     tail_limit=c.get("tail_limit"), **limits)
