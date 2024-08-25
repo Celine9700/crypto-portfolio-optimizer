@@ -1,0 +1,89 @@
+"""Everything both periods share: how strategies are built from the protocol, and every table that is reported."""
+from multiprocessing import Pool
+import pickle
+from pathlib import Path
+
+import numpy as np
+
+import panel as panels
+from forecast import BP, covariance, lagged_funding, ridge
+from simulate import LOTS, MAINTENANCE, UNITS, Cash, Costs, Optimizer, Switch, Top, account, run
+from stats import compare, daily_return, holm, summary
+
+DATA = Path(__file__).parent / "data"
+CAPITAL = 1_000_000
+COSTS = {
+    "base": Costs(),
+    "earlier 1 bp": Costs(spot_fee=1, perp_fee=1, spot_spread=0, perp_spread=0, impact=0),
+    "ordinary retail fees": Costs(spot_fee=10, perp_fee=5),
+    "no impact": Costs(impact=0),
+    "double impact": Costs(impact=1.0),
+}
+SHARED = {}
+
+
+def lengths(buckets):
+    return [b - a for a, b in buckets]
+
+
+class Forecasts:
+    """Forecast tables made once per process and reused."""
+
+    def __init__(self, panel):
+        self.panel, self.made = panel, {}
+
+    def get(self, kind, buckets):
+        key = kind, tuple(map(tuple, buckets))
+        if key not in self.made:
+            name, value = kind
+            if name == "blend":              # half ridge, half the 30-day average of funding
+                self.made[key] = (self.get(("ridge", value), buckets) + self.get(("lagged", 30), buckets)) / 2
+            elif name == "ridge":
+                self.made[key] = ridge(self.panel, buckets, value)
+            else:
+                self.made[key] = np.repeat(lagged_funding(self.panel, int(value))[:, :, None], len(buckets), axis=2)
+        return self.made[key]
+
+
+def build(name, panel, forecasts, choice, costs):
+    """A strategy by name. `choice` holds the settings picked on the development period."""
+    if name == "cash":
+        return Cash(panel)
+    if name == "equal weight":
+        return Top(panel, None, choice["gross_cap"])
+    if name == "top two":
+        return Top(panel, 2, choice["gross_cap"])
+    if name == "switch":
+        c = choice["switch"]
+        return Switch(panel, lagged_funding(panel, c["days"]) * c["hold"], c["buffer"], costs.linear)
+    if name == "forecast switch":        # the same rule reading the optimizer's kind of forecast instead of lagged funding
+        c = choice["forecast_switch"]
+        expected = forecasts.get(tuple(c["forecast"]), c["buckets"]) @ np.array(lengths(c["buckets"]), float)
+        return Switch(panel, expected, c["buffer"], costs.linear)
+    c = choice[{"single-period": "single", "multi-period, changing forecast": "changing"}.get(name, "multi")]
+    limits = dict(method=choice["covariance"], coin_cap=choice["coin_cap"], gross_cap=choice["gross_cap"], turnover_cap=choice["turnover_cap"])
+    kind = tuple(c["forecast"])
+    if name == "single-period":
+        return Optimizer(panel, forecasts.get(kind, [(0, 1)]), [c["hold"]], c["risk"], costs, **limits)
+    plan = forecasts.get(kind, c["buckets"])
+    return Optimizer(panel, plan, lengths(c["buckets"]), c["risk"], costs, aware=name != "cost-blind",
+                     tail_limit=c.get("tail_limit"), **limits)
+
+
+def wallet_stress(panel, result, table, begin, days, maintenance):
+    """Hold each day's portfolio for `days` days with no transfer into the futures wallet. Hourly highs, all coins together."""
+    opening = table["equity"] - (table["spot"] + table["perp"] + table["funding"])       # after the day's trades
+    short, size = 0, []
+    starts = [k for k in range(result.days - days + 1) if result.lots[k].any()]
+    for k in starts:
+        held = np.flatnonzero(result.lots[k])
+        q = result.lots[k, held] / LOTS
+        d = begin + k
+        wallet = opening[k] - (q * panel.spot[d, held]).sum() / UNITS
+        top = panel.high[d * 24 + 1:(d + days) * 24 + 1][:, held]
+        top = np.where(np.isfinite(top), top, panel.perp[d, held])
+        gap = (maintenance * (q * top).sum(1) + (q * (top - panel.perp[d, held])).sum(1)) / UNITS - wallet
+        short += gap.max() > 0
+        size.append(max(gap.max(), 0) / opening[k])
+    return dict(starts=len(starts), share_short=float(short / len(starts)) if starts else 0.0,
+                largest_need_share_of_equity=float(max(size, default=0)))
