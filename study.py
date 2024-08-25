@@ -68,3 +68,22 @@ def build(name, panel, forecasts, choice, costs):
     plan = forecasts.get(kind, c["buckets"])
     return Optimizer(panel, plan, lengths(c["buckets"]), c["risk"], costs, aware=name != "cost-blind",
                      tail_limit=c.get("tail_limit"), **limits)
+
+
+def wallet_stress(panel, result, table, begin, days, maintenance):
+    """Hold each day's portfolio for `days` days with no transfer into the futures wallet. Hourly highs, all coins together."""
+    opening = table["equity"] - (table["spot"] + table["perp"] + table["funding"])       # after the day's trades
+    short, size = 0, []
+    starts = [k for k in range(result.days - days + 1) if result.lots[k].any()]
+    for k in starts:
+        held = np.flatnonzero(result.lots[k])
+        q = result.lots[k, held] / LOTS
+        d = begin + k
+        wallet = opening[k] - (q * panel.spot[d, held]).sum() / UNITS
+        top = panel.high[d * 24 + 1:(d + days) * 24 + 1][:, held]
+        top = np.where(np.isfinite(top), top, panel.perp[d, held])
+        gap = (maintenance * (q * top).sum(1) + (q * (top - panel.perp[d, held])).sum(1)) / UNITS - wallet
+        short += gap.max() > 0
+        size.append(max(gap.max(), 0) / opening[k])
+    return dict(starts=len(starts), share_short=float(short / len(starts)) if starts else 0.0,
+                largest_need_share_of_equity=float(max(size, default=0)))
