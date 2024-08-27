@@ -87,3 +87,18 @@ def wallet_stress(panel, result, table, begin, days, maintenance):
         size.append(max(gap.max(), 0) / opening[k])
     return dict(starts=len(starts), share_short=float(short / len(starts)) if starts else 0.0,
                 largest_need_share_of_equity=float(max(size, default=0)))
+
+
+def risk(panel, result, table, capital, begin, folder, tag):
+    out = {}
+    for name, rate in (("margin 5%", MAINTENANCE), ("margin 10%", 0.10), ("margin 20%", 0.20)):
+        t = account(result, folder, tag, rate) if rate != MAINTENANCE else table
+        out[name] = dict(days_short=int((t["shortfalls"] > 0).sum()), top_ups=int(t["shortfalls"].sum()), dollars=float(t["top_up"].sum()))
+    for days in (1, 3, 7):
+        out[f"no transfers for {days} days"] = wallet_stress(panel, result, table, begin, days, MAINTENANCE)
+    rows = slice(begin, begin + len(result.trades))
+    late = np.nansum(result.trades / LOTS * (panel.perp_late[rows] - panel.perp[rows]), axis=1)[:-1] / UNITS
+    opening = np.concatenate([[capital], table["equity"][:-1]])
+    late = late / opening * BP                     # selling the perpetual an hour later gains if it rose
+    out["hedge one hour late"] = dict(mean_bp_per_day=float(late.mean()), sd_bp=float(late.std()), worst_day_bp=float(late.min()))
+    return out
