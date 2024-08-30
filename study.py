@@ -70,6 +70,41 @@ def build(name, panel, forecasts, choice, costs):
                      tail_limit=c.get("tail_limit"), **limits)
 
 
+def start_worker(path):
+    SHARED["panel"] = pickle.loads(Path(path).read_bytes())
+    SHARED["forecasts"] = Forecasts(SHARED["panel"])
+
+
+def job(task):
+    """Run one strategy and return its key, daily table, summary and extras."""
+    key, name, choice, costs, capital, begin, end, extras = task
+    panel = SHARED["panel"]
+    strategy = build(name, panel, SHARED["forecasts"], choice, costs)
+    result = run(panel, strategy, begin, end, costs, capital)
+    folder = DATA / "events"
+    tag = "-".join(str(k) for k in key).replace(" ", "_")
+    table = account(result, folder, tag)
+    more = dict(forced=[(panels.label(d), s) for d, s in result.forced], solver_failures=getattr(strategy, "failures", 0))
+    if extras:
+        more["risk"] = risk(panel, result, table, capital, begin, folder, tag)
+        more["average_weight"] = {panel.symbols[i]: float(w) for i, w in enumerate(np.nan_to_num(result.weights).mean(0)) if w > 1e-4}
+        more["weights"], more["log"] = result.weights, getattr(strategy, "log", [])
+    if name == "multi-period" and extras:
+        more["events"] = result.events
+    (folder / f"{tag}.txt").unlink()
+    return key, table, summary(table, capital), more
+
+
+def run_all(tasks, panel_path, processes=2):
+    with Pool(processes, start_worker, (str(panel_path),)) as pool:
+        out = {}
+        for key, table, numbers, more in pool.imap_unordered(job, tasks):
+            out[key] = table, numbers, more
+            print(f"{' / '.join(map(str, key)):60} net {numbers['net_bp_per_day']:7.3f} bp  turnover {numbers['turnover_per_day']:.3f}"
+                  f"  exposure {numbers['exposure']:.2f}", flush=True)
+    return out
+
+
 def wallet_stress(panel, result, table, begin, days, maintenance):
     """Hold each day's portfolio for `days` days with no transfer into the futures wallet. Hourly highs, all coins together."""
     opening = table["equity"] - (table["spot"] + table["perp"] + table["funding"])       # after the day's trades
@@ -87,3 +122,18 @@ def wallet_stress(panel, result, table, begin, days, maintenance):
         size.append(max(gap.max(), 0) / opening[k])
     return dict(starts=len(starts), share_short=float(short / len(starts)) if starts else 0.0,
                 largest_need_share_of_equity=float(max(size, default=0)))
+
+
+def risk(panel, result, table, capital, begin, folder, tag):
+    out = {}
+    for name, rate in (("margin 5%", MAINTENANCE), ("margin 10%", 0.10), ("margin 20%", 0.20)):
+        t = account(result, folder, tag, rate) if rate != MAINTENANCE else table
+        out[name] = dict(days_short=int((t["shortfalls"] > 0).sum()), top_ups=int(t["shortfalls"].sum()), dollars=float(t["top_up"].sum()))
+    for days in (1, 3, 7):
+        out[f"no transfers for {days} days"] = wallet_stress(panel, result, table, begin, days, MAINTENANCE)
+    rows = slice(begin, begin + len(result.trades))
+    late = np.nansum(result.trades / LOTS * (panel.perp_late[rows] - panel.perp[rows]), axis=1)[:-1] / UNITS
+    opening = np.concatenate([[capital], table["equity"][:-1]])
+    late = late / opening * BP                     # selling the perpetual an hour later gains if it rose
+    out["hedge one hour late"] = dict(mean_bp_per_day=float(late.mean()), sd_bp=float(late.std()), worst_day_bp=float(late.min()))
+    return out
