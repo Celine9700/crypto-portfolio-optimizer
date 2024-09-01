@@ -137,3 +137,26 @@ def risk(panel, result, table, capital, begin, folder, tag):
     late = late / opening * BP                     # selling the perpetual an hour later gains if it rose
     out["hedge one hour late"] = dict(mean_bp_per_day=float(late.mean()), sd_bp=float(late.std()), worst_day_bp=float(late.min()))
     return out
+
+
+def forecast_scores(panel, forecasts, kinds, buckets, begin, end):
+    """Squared-error skill against zero and mean daily rank correlation, for the mean hedged return over each bucket."""
+    from scipy.stats import rankdata
+    y, out = np.clip(panel.hedged * BP, -200, 200), {}
+    for kind in kinds:
+        table, row = forecasts.get(kind, buckets), {}
+        for b, (start, stop) in enumerate(buckets):
+            error = base = 0.0
+            ranks = []
+            for d in range(begin, end - stop + 1):
+                f, t = table[d, :, b], y[d + start:d + stop].mean(0)
+                use = panel.member[d] & np.isfinite(f) & np.isfinite(t)
+                if use.sum() < 5:
+                    continue
+                error += ((t[use] - f[use]) ** 2).sum()
+                base += (t[use] ** 2).sum()
+                if f[use].std() > 0:
+                    ranks.append(np.corrcoef(rankdata(f[use]), rankdata(t[use]))[0, 1])
+            row[f"days {start} to {stop}"] = dict(skill=1 - error / base, rank_correlation=float(np.mean(ranks)))
+        out[f"{kind[0]} {kind[1]}"] = row
+    return out
