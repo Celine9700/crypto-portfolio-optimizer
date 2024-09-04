@@ -160,3 +160,22 @@ def forecast_scores(panel, forecasts, kinds, buckets, begin, end):
             row[f"days {start} to {stop}"] = dict(skill=1 - error / base, rank_correlation=float(np.mean(ranks)))
         out[f"{kind[0]} {kind[1]}"] = row
     return out
+
+
+def covariance_scores(panel, begin, end):
+    """Realised volatility of the long-only least-risk mix under each estimate, and how honest its predicted risk was."""
+    import optimize
+    out = {}
+    for method in ("shrinkage", "ewma"):
+        got, said = [], []
+        for d in range(begin, end - 1):
+            names = np.flatnonzero(panel.member[d] & np.isfinite(panel.hedged[d]))
+            s, n = covariance(panel, d, names, method), len(names)
+            # Fully invested: a large equal reward for every coin makes the total weight reach one.
+            h = optimize.solve(np.zeros(n), np.full((1, n), 1e4), [1], s, 1.0, np.zeros(n), np.zeros(n), np.full(n, 0.3), 1.0, 1.0)[0]
+            got.append(float(h @ panel.hedged[d, names] * BP))
+            said.append(float(h @ s @ h))
+        got, said = np.array(got), np.array(said)
+        out[method] = dict(realised_sd_bp=float(got.std()), mean_squared_over_predicted=float(np.mean(got ** 2 / said)),
+                           likelihood_loss=float(np.mean(np.log(said) + got ** 2 / said)))
+    return out
