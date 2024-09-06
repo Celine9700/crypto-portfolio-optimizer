@@ -137,3 +137,79 @@ def risk(panel, result, table, capital, begin, folder, tag):
     late = late / opening * BP                     # selling the perpetual an hour later gains if it rose
     out["hedge one hour late"] = dict(mean_bp_per_day=float(late.mean()), sd_bp=float(late.std()), worst_day_bp=float(late.min()))
     return out
+
+
+def evaluate(panel_path, choice, begin, end, block):
+    """The whole results table for one period."""
+    names = ("cash", "equal weight", "top two", "switch", "forecast switch", "single-period", "multi-period",
+             "multi-period, changing forecast", "cost-blind")
+    tasks = [(("base", n), n, choice, COSTS["base"], CAPITAL, begin, end, True) for n in names]
+    varied = [n for n in names[1:] if n != "multi-period, changing forecast"]
+    for label, costs in COSTS.items():
+        if label != "base":
+            tasks += [((label, n), n, choice, costs, CAPITAL, begin, end, False) for n in varied]
+    for size in (10, 50, 100):
+        tasks += [((f"${size}M", n), n, choice, COSTS["base"], size * 1_000_000, begin, end, False) for n in varied]
+    ran = run_all(tasks, panel_path)
+    net = lambda key: daily_return(ran[key][0], int(key[0][1:-1]) * 1_000_000 if key[0].startswith("$") else CAPITAL)
+    main = net(("base", "multi-period"))
+    tests = {f"multi-period minus {other}": compare(main, net(("base", other)), block) for other in ("cost-blind", "switch", "cash")}
+    for t, p in zip(tests.values(), holm([t["p"] for t in tests.values()])):
+        t["p_holm"] = p
+    report = dict(first_day=panels.label(ran[("base", "cash")][0]["time"][0] // 24 - 1), days=end - begin,
+                  main={n: ran[("base", n)][1] | {k: v for k, v in ran[("base", n)][2].items() if k in ("forced", "solver_failures", "risk", "average_weight")}
+                        for n in names},
+                  comparisons=tests,
+                  other_comparisons={f"multi-period minus {o}": compare(main, net(("base", o)), block) for o in ("forecast switch", "single-period", "multi-period, changing forecast", "top two", "equal weight")},
+                  block_sensitivity={str(b): {o: compare(main, net(("base", o)), b) for o in ("cost-blind", "switch", "cash")} for b in (5, 20)},
+                  costs={}, capacity={}, daily={n: [round(float(x), 5) for x in net(("base", n))] for n in names})
+    brief = lambda s: {k: s[k] for k in ("net_bp_per_day", "turnover_per_day", "exposure", "worst_5pct_mean_bp")}
+    for label in COSTS:
+        report["costs"][label] = {n: brief(ran[(label, n)][1]) for n in varied} | {
+            "multi-period minus " + o: compare(net((label, "multi-period")), net((label, o)) if o != "cash" else np.zeros(end - begin), block)
+            for o in ("cost-blind", "switch", "cash")}
+    for size in ("base", "$10M", "$50M", "$100M"):
+        report["capacity"]["$1M" if size == "base" else size] = {n: brief(ran[(size, n)][1]) for n in varied}
+    return report, ran
+
+
+def forecast_scores(panel, forecasts, kinds, buckets, begin, end):
+    """Squared-error skill against zero and mean daily rank correlation, for the mean hedged return over each bucket."""
+    from scipy.stats import rankdata
+    y, out = np.clip(panel.hedged * BP, -200, 200), {}
+    for kind in kinds:
+        table, row = forecasts.get(kind, buckets), {}
+        for b, (start, stop) in enumerate(buckets):
+            error = base = 0.0
+            ranks = []
+            for d in range(begin, end - stop + 1):
+                f, t = table[d, :, b], y[d + start:d + stop].mean(0)
+                use = panel.member[d] & np.isfinite(f) & np.isfinite(t)
+                if use.sum() < 5:
+                    continue
+                error += ((t[use] - f[use]) ** 2).sum()
+                base += (t[use] ** 2).sum()
+                if f[use].std() > 0:
+                    ranks.append(np.corrcoef(rankdata(f[use]), rankdata(t[use]))[0, 1])
+            row[f"days {start} to {stop}"] = dict(skill=1 - error / base, rank_correlation=float(np.mean(ranks)))
+        out[f"{kind[0]} {kind[1]}"] = row
+    return out
+
+
+def covariance_scores(panel, begin, end):
+    """Realised volatility of the long-only least-risk mix under each estimate, and how honest its predicted risk was."""
+    import optimize
+    out = {}
+    for method in ("shrinkage", "ewma"):
+        got, said = [], []
+        for d in range(begin, end - 1):
+            names = np.flatnonzero(panel.member[d] & np.isfinite(panel.hedged[d]))
+            s, n = covariance(panel, d, names, method), len(names)
+            # Fully invested: a large equal reward for every coin makes the total weight reach one.
+            h = optimize.solve(np.zeros(n), np.full((1, n), 1e4), [1], s, 1.0, np.zeros(n), np.zeros(n), np.full(n, 0.3), 1.0, 1.0)[0]
+            got.append(float(h @ panel.hedged[d, names] * BP))
+            said.append(float(h @ s @ h))
+        got, said = np.array(got), np.array(said)
+        out[method] = dict(realised_sd_bp=float(got.std()), mean_squared_over_predicted=float(np.mean(got ** 2 / said)),
+                           likelihood_loss=float(np.mean(np.log(said) + got ** 2 / said)))
+    return out
