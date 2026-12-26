@@ -1,18 +1,20 @@
 """Open the test period once, with every setting read from protocol.json, and save reports/test.json.
 
-  python open_test.py
+  python open_test.py                 the first run, at the commit that fixed the protocol
+  python open_test.py delisting-fix   the same after one bug fix, saved in reports/test-delisting-fix.json
 
-It stops if the protocol has uncommitted changes or if a test report already exists.
+It stops if the protocol has uncommitted changes or if that report already exists.
 """
 import json
 from pathlib import Path
 import pickle
 import subprocess
+import sys
 
 import panel as panels
 from reference import as_text, replay
 from simulate import MAINTENANCE, UNITS, ledger_lines
-from study import DATA, evaluate
+from study import CAPITAL, COSTS, DATA, evaluate, run_all
 
 HERE = Path(__file__).parent
 
@@ -46,10 +48,10 @@ def rejected_switch(panel, log, choice, begin, end):
                 realised_gain_after_cost_bp=refused - kept - cost, days=days)
 
 
-def main():
+def main(fix=""):
     protocol = json.loads((HERE / "protocol.json").read_text(encoding="utf-8"))
     commit = committed()
-    target = HERE / "reports/test.json"
+    target = HERE / (f"reports/test-{fix}.json" if fix else "reports/test.json")
     if target.exists():
         raise SystemExit("The test period was already opened")
     p = panels.build(start="2022-01-01", stop="2026-12-01")
@@ -63,12 +65,17 @@ def main():
     lines = ledger_lines(events, DATA / "events", "check")
     if lines != as_text(replay(events, round(MAINTENANCE * UNITS))):
         raise SystemExit("The two ledgers disagree")
+    more = {}
+    if fix:
+        first, last = (panels.day(protocol["development"][k]) - panels.day("2022-01-01") for k in ("first_day", "last_day"))
+        again = run_all([((n,), n, protocol["choice"], COSTS["base"], CAPITAL, first, last + 1, False) for n in report["main"]], path)
+        more = dict(development_again={n: v[1] for (n,), v in again.items()})
     p = pickle.loads(path.read_bytes())
     trace = rejected_switch(p, ran[("base", "switch")][2]["log"], protocol["choice"], begin, end)
     report = dict(period="test", protocol_commit=commit, data_notes=notes, coins=coins,
-                  ledger_check=dict(records=len(events), days=len(lines), identical=True), rejected_switch=trace, **report)
+                  ledger_check=dict(records=len(events), days=len(lines), identical=True), rejected_switch=trace, **report, **more)
     target.write_text(json.dumps(report, indent=1) + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":
-    main()
+    main(*sys.argv[1:])
