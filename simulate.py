@@ -49,7 +49,8 @@ class Result:
     days: int
     equity: np.ndarray
     weights: np.ndarray        # holding after trading [day, coin]
-    lots: np.ndarray
+    lots: np.ndarray           # the same in contract lots, one row per day
+    trades: np.ndarray         # lots traded at each open, including the closing sale [day + 1, coin]
     forced: list
     solver_failures: int = 0
 
@@ -58,7 +59,7 @@ def run(panel, strategy, begin, end, costs=Costs(), capital=1_000_000):
     """Trade on rows begin to end-1 and close everything on row `end`."""
     n = len(panel.symbols)
     lots, cash, missed, forced = np.zeros(n, np.int64), float(capital), np.zeros(n, int), []
-    events, path, weights, held = [f"C {capital * UNITS}"], [], [], []
+    events, path, weights, held, trades = [f"C {capital * UNITS}"], [], [], [], []
     settlements = [dict() for _ in range((end - begin) * 24 + 1)]
     for i, table in enumerate(panel.events):
         inside = (table[:, 0] > begin * 24 + 1) & (table[:, 0] <= end * 24 + 1)
@@ -108,6 +109,7 @@ def run(panel, strategy, begin, end, costs=Costs(), capital=1_000_000):
             charge = value[0] * (rates[0] + rates[2] + rates[4] + penalty) + value[1] * (rates[1] + rates[3] + rates[5] + penalty)
             cash -= np.sign(q) * value[0] + charge / UNITS
         lots = lots + change
+        trades.append(change)
         last_perp = perp
         if d == end:
             events.append(f"E {hour}")
@@ -127,7 +129,7 @@ def run(panel, strategy, begin, end, costs=Costs(), capital=1_000_000):
                     if lots[i]:
                         events.append(f"F {hour + h + 1} {i} {rate} {mark}")
                         cash += lots[i] / LOTS * rate * mark / UNITS / UNITS
-    return Result(events, int(panel.first + begin), end - begin, np.array(path), np.array(weights), np.array(held), forced,
+    return Result(events, int(panel.first + begin), end - begin, np.array(path), np.array(weights), np.array(held), np.array(trades), forced,
                   getattr(strategy, "failures", 0))
 
 
@@ -141,20 +143,20 @@ def executable():
     raise FileNotFoundError("Build the ledger first: cmake -S . -B build && cmake --build build")
 
 
-def ledger_lines(events, folder, name="events"):
+def ledger_lines(events, folder, name="events", maintenance=MAINTENANCE):
     """Run the C++ book on the events and return its printed lines."""
     path = Path(folder) / f"{name}.txt"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("\n".join(events) + "\n", encoding="ascii")
-    done = subprocess.run([str(executable()), str(path), str(int(MAINTENANCE * UNITS))], capture_output=True, text=True)
+    done = subprocess.run([str(executable()), str(path), str(round(maintenance * UNITS))], capture_output=True, text=True)
     if done.returncode:
         raise RuntimeError(done.stderr)
     return done.stdout.splitlines()
 
 
-def account(result, folder, name="events"):
+def account(result, folder, name="events", maintenance=MAINTENANCE):
     """Daily table in dollars from the C++ book. The last two E records are one day (hold, then sell everything)."""
-    rows = [[int(x) for x in line.split()[1:]] for line in ledger_lines(result.events, folder, name)]
+    rows = [[int(x) for x in line.split()[1:]] for line in ledger_lines(result.events, folder, name, maintenance)]
     if len(rows) == result.days + 1:
         final = rows.pop()
         rows[-1] = [final[0], final[1], *(a + b for a, b in zip(rows[-1][2:10], final[2:10])), rows[-1][10], *rows[-1][11:]]

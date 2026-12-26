@@ -7,6 +7,7 @@ Nothing here needs an account. Files are read in memory and only parquet is writ
 """
 from concurrent.futures import ThreadPoolExecutor
 import csv
+from datetime import date, timedelta
 import hashlib
 import http.client
 import io
@@ -128,7 +129,8 @@ def save(kind, folder, symbol, interval):
     prefix = f"{ROOT[kind]}{symbol}/" + (f"{interval}/" if kind != "funding" else "")
     keys, first = months_available(prefix)
     table, digests = [], {}
-    for key in keys:
+
+    def add(key):
         blob, digests[key] = verified(key)
         for r in rows(blob):
             if kind == "funding":
@@ -137,14 +139,26 @@ def save(kind, folder, symbol, interval):
                 table.append((milliseconds(r[0]), r[1], r[2], r[4]))
             else:
                 table.append((milliseconds(r[0]), r[1], r[4], float(r[7])))
+
+    for key in keys:
+        add(key)
+    if kind != "funding" and table:
+        # A few monthly files lack up to three days that the daily files have. Longer gaps are real halts.
+        have = sorted({r[0] // 86_400_000 for r in table})
+        for d in [d for a, b in zip(have, have[1:]) if b - a <= 6 for d in range(a + 1, b)]:
+            text = (date(1970, 1, 1) + timedelta(days=d)).isoformat()
+            key = f"{prefix.replace('/monthly/', '/daily/')}{symbol}-{interval}-{text}.zip"
+            if get(FILES + urllib.parse.quote(key) + ".CHECKSUM"):
+                add(key)
     # Prices stay as text so the ledger can use the exact published decimals.
     names = {"funding": ["time", "rate", "hours"], "mark": ["time", "open", "high", "close"]}.get(
         kind, ["time", "open", "close", "quote_volume"])
     kinds = {"time": pl.Int64, "hours": pl.Int32, "quote_volume": pl.Float64}
     frame = pl.DataFrame(table, schema={n: kinds.get(n, pl.String) for n in names}, orient="row")
     target.parent.mkdir(parents=True, exist_ok=True)
-    frame.unique("time", keep="first").sort("time").write_parquet(target)
+    frame.unique("time", keep="first").sort("time").write_parquet(target.with_suffix(".part"))
     target.with_suffix(".json").write_text(json.dumps({"first_month": first, "files": digests}), encoding="utf-8")
+    target.with_suffix(".part").replace(target)          # an interrupted run never leaves half a file
     return len(keys)
 
 
