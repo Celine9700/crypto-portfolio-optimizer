@@ -95,4 +95,10 @@ python figures.py
 - One exchange, with dollars held as USDT. I don't model the exchange failing or USDT losing its peg.
 - Before the test I accidentally saw three days of November 2026 bitcoin prices while checking a file format. No result was visible.
 
+## License
+
+Copyright 2026 Celine Sana. The [Apache License 2.0](LICENSE) covers the original source code, tests and build scripts, subject to the exclusions below. See [NOTICE](NOTICE) for attribution.
+
+The Apache license excludes the research optimizer in `optimize.py`, documentation, reports, figures, data and third-party material. Third-party materials remain subject to their own terms.
+
 Celine Sana
