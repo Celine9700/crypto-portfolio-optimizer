@@ -19,7 +19,6 @@ COSTS = {
     "no impact": Costs(impact=0),
     "double impact": Costs(impact=1.0),
 }
-SOLVED = ("multi-period", "cost-blind", "single-period")
 SHARED = {}
 
 
@@ -52,7 +51,11 @@ def build(name, panel, forecasts, choice, costs):
         return Top(panel, 2, choice["gross_cap"])
     if name == "switch":
         c = choice["switch"]
-        return Switch(panel, lagged_funding(panel, c["days"]), c["hold"], c["buffer"], costs.linear)
+        return Switch(panel, lagged_funding(panel, c["days"]) * c["hold"], c["buffer"], costs.linear)
+    if name == "forecast switch":        # the same rule reading the optimizer's kind of forecast instead of lagged funding
+        c = choice["forecast_switch"]
+        expected = forecasts.get(tuple(c["forecast"]), c["buckets"]) @ np.array(lengths(c["buckets"]), float)
+        return Switch(panel, expected, c["buffer"], costs.linear)
     c = choice["single" if name == "single-period" else "multi"]
     limits = dict(method=choice["covariance"], coin_cap=choice["coin_cap"], gross_cap=choice["gross_cap"], turnover_cap=choice["turnover_cap"])
     kind = tuple(c["forecast"])
@@ -88,7 +91,7 @@ def job(task):
     return key, table, summary(table, capital), more
 
 
-def run_all(tasks, panel_path, processes=3):
+def run_all(tasks, panel_path, processes=2):
     with Pool(processes, start_worker, (str(panel_path),)) as pool:
         out = {}
         for key, table, numbers, more in pool.imap_unordered(job, tasks):
@@ -134,7 +137,7 @@ def risk(panel, result, table, capital, begin, folder, tag):
 
 def evaluate(panel_path, choice, begin, end, block):
     """The whole results table for one period."""
-    names = ("cash", "equal weight", "top two", "switch", "single-period", "multi-period", "cost-blind")
+    names = ("cash", "equal weight", "top two", "switch", "forecast switch", "single-period", "multi-period", "cost-blind")
     tasks = [(("base", n), n, choice, COSTS["base"], CAPITAL, begin, end, True) for n in names]
     for label, costs in COSTS.items():
         if label != "base":
@@ -151,7 +154,7 @@ def evaluate(panel_path, choice, begin, end, block):
                   main={n: ran[("base", n)][1] | {k: v for k, v in ran[("base", n)][2].items() if k in ("forced", "solver_failures", "risk", "average_weight")}
                         for n in names},
                   comparisons=tests,
-                  other_comparisons={f"multi-period minus {o}": compare(main, net(("base", o)), block) for o in ("single-period", "top two", "equal weight")},
+                  other_comparisons={f"multi-period minus {o}": compare(main, net(("base", o)), block) for o in ("forecast switch", "single-period", "top two", "equal weight")},
                   block_sensitivity={str(b): {o: compare(main, net(("base", o)), b) for o in ("cost-blind", "switch", "cash")} for b in (5, 20)},
                   costs={}, capacity={}, daily={n: [round(float(x), 5) for x in net(("base", n))] for n in names})
     brief = lambda s: {k: s[k] for k in ("net_bp_per_day", "turnover_per_day", "exposure", "worst_5pct_mean_bp")}

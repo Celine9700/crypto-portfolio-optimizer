@@ -201,18 +201,19 @@ class Top:
 class Switch:
     """Five equal slots. Keep a coin unless moving is expected to gain more than both legs' costs plus a buffer.
 
-    The gain is the difference in lagged average funding times an assumed holding period.
+    `expected` holds the income expected from each coin over the assumed holding period, in bp [day, coin]. The plain rule uses
+    lagged average funding times the holding period.
     """
 
-    def __init__(self, panel, signal, hold, buffer, linear, slots=5, slot=0.15):
-        self.panel, self.signal, self.hold, self.buffer, self.linear = panel, signal, hold, buffer, linear
+    def __init__(self, panel, expected, buffer, linear, slots=5, slot=0.15):
+        self.panel, self.expected, self.buffer, self.linear = panel, np.nan_to_num(expected), buffer, linear
         self.slots, self.slot, self.log = slots, slot, []
 
     def reset(self):
         self.log = []
 
     def target(self, d, now, equity):
-        gain = self.signal[d] * self.hold
+        gain = self.expected[d]
         want = np.where(now > 0, now, 0.0)
         want = np.where((want > 0) & ((want > self.slot * 4 / 3) | (want < self.slot * 2 / 3)), self.slot, want)
         one, switch = self.linear, 2 * self.linear          # in or out trades one pair, a switch trades two

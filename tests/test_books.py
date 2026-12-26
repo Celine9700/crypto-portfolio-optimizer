@@ -15,7 +15,7 @@ LIMIT = int(MAINTENANCE * UNITS)
 def strategies(p):
     signal = lagged_funding(p, 3)
     plan = np.repeat(signal[:, :, None], 3, axis=2)
-    return {"top": Top(p, 2, 0.75), "all": Top(p, None, 0.75), "switch": Switch(p, signal, 7, 2, Costs().linear),
+    return {"top": Top(p, 2, 0.75), "all": Top(p, None, 0.75), "switch": Switch(p, signal * 7, 2, Costs().linear),
             "optimizer": Optimizer(p, plan, [1, 2, 4], 0.01, Costs())}
 
 
@@ -91,7 +91,7 @@ def test_changing_the_future_does_not_change_a_past_decision():
         plan = ridge(p, buckets, 0.1, warmup=80)
         now = np.array([0.1, 0.1, 0, 0, 0.05, 0])
         made = [Optimizer(p, plan, [1, 2], 0.01, Costs()), Optimizer(p, plan, [1, 2], 0.01, Costs(), aware=False, method="ewma"),
-                Switch(p, lagged_funding(p, 3), 7, 2, 10), Top(p, 2, 0.75)]
+                Switch(p, lagged_funding(p, 3) * 7, 2, 10), Top(p, 2, 0.75)]
         wants.append([s.target(day, now, 1e6) for s in made] + [plan[80:day + 1], covariance(p, day, np.arange(6), "shrinkage")])
     for before, after in zip(*wants):
         assert np.array_equal(before, after)

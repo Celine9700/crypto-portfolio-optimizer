@@ -35,17 +35,22 @@ def main():
     spread = covariance_scores(p, begin, end)
     method = min(spread, key=lambda m: spread[m]["realised_sd_bp"])
     print(json.dumps(scores, indent=1), spread, best_ridge, best_lag, method, flush=True)
+    symbols, notes = p.symbols, p.notes
+    del p, forecasts                    # the workers load their own copy
 
     base = FIXED | dict(covariance=method)
     grid = {}
-    for days, hold, buffer in product((3, 7, 14), (7, 14, 30), (0, 10)):
+    for days, hold, buffer in product((7, 14, 30), (7, 14, 30), (0, 10)):
         grid[("switch", days, hold, buffer)] = "switch", base | dict(switch=dict(days=days, hold=hold, buffer=buffer))
+    for hold, buffer in product((7, 14, 30), (0, 10)):
+        grid[("forecast_switch", hold, buffer)] = "forecast switch", base | dict(
+            forecast_switch=dict(forecast=best_ridge, buckets=PLANS[hold], buffer=buffer))
     for kind, hold, r in product((best_ridge, best_lag), (7, 14, 30), (0.005, 0.05)):
         grid[("single", *kind, hold, r)] = "single-period", base | dict(single=dict(forecast=kind, hold=hold, risk=r))
         grid[("multi", *kind, hold, r)] = "multi-period", base | dict(multi=dict(forecast=kind, buckets=PLANS[hold], risk=r))
     ran = run_all([(k, name, choice, COSTS["base"], CAPITAL, begin, end, False) for k, (name, choice) in grid.items()], path)
     choice = dict(base)
-    for family in ("switch", "single", "multi"):
+    for family in ("switch", "forecast_switch", "single", "multi"):
         best = max((k for k in ran if k[0] == family), key=lambda k: ran[k][1]["net_bp_per_day"])
         choice[family] = grid[best][1][family]
     print(json.dumps(choice, indent=1), flush=True)
@@ -53,7 +58,7 @@ def main():
     tail = run_all([((k,), "multi-period", c, COSTS["base"], CAPITAL, begin, end, False) for k, c in limits.items()], path)
     report, _ = evaluate(path, choice, begin, end, block=10)
     pick = lambda s: {k: s[k] for k in ("net_bp_per_day", "daily_sd_bp", "turnover_per_day", "exposure", "worst_5pct_mean_bp", "max_drawdown")}
-    report = dict(period="development", choice=choice, coins=len(p.symbols), data_notes=p.notes, forecast_scores=scores,
+    report = dict(period="development", choice=choice, coins=len(symbols), data_notes=notes, forecast_scores=scores,
                   covariance_scores=spread, grid={" ".join(map(str, k)): pick(ran[k][1]) for k in sorted(ran, key=str)},
                   tail_limited={k[0]: pick(v[1]) for k, v in tail.items()}, **report)
     (HERE / "reports").mkdir(exist_ok=True)

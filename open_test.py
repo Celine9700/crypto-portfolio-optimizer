@@ -56,13 +56,16 @@ def main():
     path = DATA / "full.pickle"
     path.write_bytes(pickle.dumps(p, protocol=5))
     begin, end = panels.day(protocol["test"]["first_day"]) - p.first, panels.day(protocol["test"]["closing_day"]) - p.first
+    notes, coins = p.notes, int(p.member[begin:end].any(0).sum())
+    del p
     report, ran = evaluate(path, protocol["choice"], begin, end, protocol["statistics"]["block_days"])
     events = ran[("base", "multi-period")][2]["events"]
     lines = ledger_lines(events, DATA / "events", "check")
     if lines != as_text(replay(events, round(MAINTENANCE * UNITS))):
         raise SystemExit("The two ledgers disagree")
+    p = pickle.loads(path.read_bytes())
     trace = rejected_switch(p, ran[("base", "switch")][2]["log"], protocol["choice"], begin, end)
-    report = dict(period="test", protocol_commit=commit, data_notes=p.notes, coins=int(p.member[begin:end].any(0).sum()),
+    report = dict(period="test", protocol_commit=commit, data_notes=notes, coins=coins,
                   ledger_check=dict(records=len(events), days=len(lines), identical=True), rejected_switch=trace, **report)
     target.write_text(json.dumps(report, indent=1) + "\n", encoding="utf-8")
 

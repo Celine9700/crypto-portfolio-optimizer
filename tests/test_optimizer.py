@@ -96,10 +96,10 @@ def test_switch_rule_keeps_a_coin_until_the_gain_covers_both_moves():
     p = market(coins=6)
     signal = np.tile([3.0, 3.0, 3.0, 3.0, 2.0, 0.0], (len(p.spot), 1))
     now = np.array([0.15] * 5 + [0.0])
-    rule = Switch(p, signal, hold=10, buffer=5, linear=10)
-    signal[50, 5] = 4.4                     # gains 24 bp over ten days, needs 25
+    rule = Switch(p, signal * 10, buffer=5, linear=10)
+    rule.expected[50, 5] = 44                     # gains 24 bp over ten days, needs 25
     assert np.allclose(rule.target(50, now, 1e6), now) and rule.log[-1][-1] is False
-    signal[50, 5] = 4.6                     # gains 26 bp
+    rule.expected[50, 5] = 46                     # gains 26 bp
     assert np.allclose(rule.target(50, now, 1e6), [0.15] * 4 + [0, 0.15])
 
 
