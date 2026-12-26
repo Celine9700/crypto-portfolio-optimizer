@@ -13,10 +13,12 @@ import matplotlib.pyplot as plt
 HERE = Path(__file__).parent
 STYLE = {"cash": ("#7f7f7f", "s"), "equal weight": ("#56B4E9", "^"), "top two": ("#E69F00", "v"), "switch": ("#009E73", "D"),
          "forecast switch": ("#000000", "*"),
-         "single-period": ("#CC79A7", "P"), "multi-period": ("#0072B2", "o"), "cost-blind": ("#D55E00", "X")}
+         "single-period": ("#CC79A7", "P"), "multi-period": ("#0072B2", "o"), "multi-period, changing forecast": ("#0072B2", "$\\circ$"),
+         "cost-blind": ("#D55E00", "X")}
 NAMES = {"cash": "Cash", "equal weight": "Equal weight", "top two": "Top two by funding", "switch": "Simple switching rule",
          "forecast switch": "Switching rule with forecast",
-         "single-period": "One-step optimizer", "multi-period": "Multi-step optimizer", "cost-blind": "Multi-step, costs ignored"}
+         "single-period": "One-step optimizer", "multi-period": "Multi-step optimizer", "multi-period, changing forecast": "Multi-step, changing forecast",
+         "cost-blind": "Multi-step, costs ignored"}
 
 
 def main():

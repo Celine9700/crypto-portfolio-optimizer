@@ -205,7 +205,8 @@ class Switch:
     lagged average funding times the holding period.
     """
 
-    def __init__(self, panel, expected, buffer, linear, slots=5, slot=0.15):
+    def __init__(self, panel, expected, buffer, linear, slots=5, slot=0.15, gross_cap=0.75):
+        self.gross_cap = gross_cap
         self.panel, self.expected, self.buffer, self.linear = panel, np.nan_to_num(expected), buffer, linear
         self.slots, self.slot, self.log = slots, slot, []
 
@@ -216,6 +217,8 @@ class Switch:
         gain = self.expected[d]
         want = np.where(now > 0, now, 0.0)
         want = np.where((want > 0) & ((want > self.slot * 4 / 3) | (want < self.slot * 2 / 3)), self.slot, want)
+        if want.sum() > self.gross_cap + 0.05:                # keep the collateral reserve after a rally
+            want *= self.gross_cap / want.sum()
         one, switch = self.linear, 2 * self.linear          # in or out trades one pair, a switch trades two
         for i in np.flatnonzero(want):                       # leave for cash
             if -gain[i] > one + self.buffer:

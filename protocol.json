@@ -1,0 +1,195 @@
+{
+ "question": "Can a multi-period, cost-aware optimizer keep funding income in a long-spot, short-perpetual crypto portfolio while cutting turnover, and does it beat much simpler rules?",
+ "written": "2026-12-25",
+ "status": "Written after all development work and before any test-period return, weight or summary was computed.",
+ "seen_before": "File names, coverage, checksums and coin eligibility (volumes) for the test months were read. While checking file formats, the first three daily BTC spot candles of November 2026 were printed. January to March 2026 was studied in an earlier project and counts as development data.",
+ "data": {
+  "source": "Binance public archive: 1h and 1d candles for spot and USDT-margined perpetuals, 1h mark-price candles, funding rates",
+  "pairs": "Every USDT perpetual in the archive listing, live or delisted, that also had a spot market. 480 pairs.",
+  "excluded": "Dollar tokens, gold tokens and wrapped coins listed in fetch.py. Contracts ending in SETTLED or with an expiry date.",
+  "eligibility": "Both markets traded for 90 days without a gap over a week. Top 20 by trailing 30-day median of min(spot, perpetual) dollar volume, using days before the decision day. Dropped on a day when the two legs differ by over 20%.",
+  "multipliers": "Spot prices are multiplied by 1000 where the contract covers 1000 coins.",
+  "renames": "A renamed coin is a delisting followed by a new listing that must wait 90 days.",
+  "delisting": "When either market has no trades in the 01:00 bar on two days running, the holding is closed at each leg's last traded price and pays 50 bp extra on both legs.",
+  "warmup_from": "2022-01-01"
+ },
+ "development": {
+  "first_day": "2022-07-01",
+  "last_day": "2026-03-30",
+  "days": 1369,
+  "uses": "all choices of forecast, covariance and settings"
+ },
+ "test": {
+  "first_day": "2026-04-01",
+  "closing_day": "2026-11-30",
+  "days": 243,
+  "rule": "Run once with open_test.py"
+ },
+ "clock": "Data stamped up to 00:00 UTC is known. Trades fill at the open of the 01:00 bar. A holding is valued at the next day's 01:00 open. Settlements after 01:00 and up to the next 01:00 belong to the holder. Everything is sold on the closing day.",
+ "costs": {
+  "base": "Per leg: spot fee 5 bp, perpetual fee 3 bp, half-spread 1 bp each, impact 0.5 x daily volatility x sqrt(order value / that day's volume in that market)",
+  "sensitivities": [
+   "earlier 1 bp per fill, nothing else",
+   "ordinary retail fees 10 bp spot and 5 bp perpetual",
+   "no impact",
+   "double impact"
+  ],
+  "capital": "1 million dollars; capacity at 10, 50 and 100 million",
+  "known_to_optimizer": "The same formula, with trailing 30-day median volume instead of the day's own"
+ },
+ "limits_on_weights": "Weights at least 0 and at most 0.15 per coin, sum at most 0.75, one-leg turnover at most 0.5 of equity a day. Equal weight and top two put 0.75 of equity in their coins and have no per-coin cap.",
+ "margin": "Futures wallet holds all cash after trades and is topped back up at each daily trade. Maintenance is an assumed 5% of the short's mark value, checked each hour with every coin at its hourly high. These are scenarios.",
+ "choice": {
+  "coin_cap": 0.15,
+  "gross_cap": 0.75,
+  "turnover_cap": 0.5,
+  "covariance": "shrinkage",
+  "switch": {
+   "days": 30,
+   "hold": 14,
+   "buffer": 0
+  },
+  "forecast_switch": {
+   "forecast": [
+    "blend",
+    0.01
+   ],
+   "buckets": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     4
+    ],
+    [
+     4,
+     7
+    ]
+   ],
+   "buffer": 10
+  },
+  "single": {
+   "forecast": [
+    "lagged",
+    30
+   ],
+   "hold": 14,
+   "risk": 0.005
+  },
+  "multi": {
+   "forecast": [
+    "lagged",
+    30
+   ],
+   "buckets": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     4
+    ],
+    [
+     4,
+     7
+    ],
+    [
+     7,
+     14
+    ]
+   ],
+   "risk": 0.005
+  },
+  "changing": {
+   "forecast": [
+    "blend",
+    0.01
+   ],
+   "buckets": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     4
+    ],
+    [
+     4,
+     7
+    ]
+   ],
+   "risk": 0.05
+  }
+ },
+ "strategies": {
+  "cash": "earns 0",
+  "equal weight": "all eligible coins, reset daily, trading only the change",
+  "top two": "highest funding over the last day",
+  "switch": "five slots, lagged average funding, moves only when the expected gain beats both legs' costs plus the buffer",
+  "forecast switch": "the same rule with the ridge forecast",
+  "single-period": "one-step optimizer with an assumed holding period",
+  "multi-period": "plans several steps, trades the first",
+  "multi-period, changing forecast": "the same optimizer with the best development forecast that differs across future days",
+  "cost-blind": "the multi-period optimizer with its cost term set to zero and nothing else changed"
+ },
+ "statistics": {
+  "measure": "daily net return on opening equity, bp",
+  "primary": "multi-period minus cost-blind",
+  "co_primary": [
+   "multi-period minus switch",
+   "multi-period minus cash"
+  ],
+  "correction": "Holm over the three, 5%",
+  "interval": "95% percentile interval, circular block bootstrap of paired daily differences, 20000 draws",
+  "block_days": 10,
+  "block_sensitivity": [
+   5,
+   20
+  ],
+  "useful": "At least 0.5 bp of equity a day, about 1.8% a year",
+  "tail": "The worst 5% of days must not be more than 5 bp worse on average than the switching rule",
+  "power": {
+   "cost-blind": {
+    "development_mean_bp": 2.287,
+    "expected_standard_error_bp": 0.666,
+    "detectable_with_80pct_power_bp": 1.866
+   },
+   "switch": {
+    "development_mean_bp": 0.054,
+    "expected_standard_error_bp": 0.139,
+    "detectable_with_80pct_power_bp": 0.39
+   },
+   "cash": {
+    "development_mean_bp": 1.565,
+    "expected_standard_error_bp": 0.485,
+    "detectable_with_80pct_power_bp": 1.359
+   }
+  }
+ },
+ "note_on_choice": "The selected multi-period plan uses the 30-day average of funding for every future day, so its plan has the same forecast at every step. That was the development result, not a design wish. The variant with changing forecasts is reported beside it as secondary.",
+ "decision": "The optimizer is worth using only if it beats the switching rule and cash by a useful amount after the Holm correction and keeps within the tail limit. Beating the cost-blind control alone only shows that knowing the costs matters, which is close to true by construction.",
+ "also_reported": [
+  "comparison with a 4% a year return on idle dollars",
+  "one-step optimizer, forecast switch, top two and equal weight",
+  "hedge leg one hour late",
+  "margin 10% and 20%",
+  "no transfers for 1, 3 and 7 days",
+  "the first switch the simple rule refused whose full holding period can be followed"
+ ]
+}

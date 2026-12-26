@@ -36,8 +36,12 @@ class Forecasts:
         key = kind, tuple(map(tuple, buckets))
         if key not in self.made:
             name, value = kind
-            self.made[key] = (ridge(self.panel, buckets, value) if name == "ridge" else
-                              np.repeat(lagged_funding(self.panel, int(value))[:, :, None], len(buckets), axis=2))
+            if name == "blend":              # half ridge, half the 30-day average of funding
+                self.made[key] = (self.get(("ridge", value), buckets) + self.get(("lagged", 30), buckets)) / 2
+            elif name == "ridge":
+                self.made[key] = ridge(self.panel, buckets, value)
+            else:
+                self.made[key] = np.repeat(lagged_funding(self.panel, int(value))[:, :, None], len(buckets), axis=2)
         return self.made[key]
 
 
@@ -56,7 +60,7 @@ def build(name, panel, forecasts, choice, costs):
         c = choice["forecast_switch"]
         expected = forecasts.get(tuple(c["forecast"]), c["buckets"]) @ np.array(lengths(c["buckets"]), float)
         return Switch(panel, expected, c["buffer"], costs.linear)
-    c = choice["single" if name == "single-period" else "multi"]
+    c = choice[{"single-period": "single", "multi-period, changing forecast": "changing"}.get(name, "multi")]
     limits = dict(method=choice["covariance"], coin_cap=choice["coin_cap"], gross_cap=choice["gross_cap"], turnover_cap=choice["turnover_cap"])
     kind = tuple(c["forecast"])
     if name == "single-period":
@@ -137,13 +141,15 @@ def risk(panel, result, table, capital, begin, folder, tag):
 
 def evaluate(panel_path, choice, begin, end, block):
     """The whole results table for one period."""
-    names = ("cash", "equal weight", "top two", "switch", "forecast switch", "single-period", "multi-period", "cost-blind")
+    names = ("cash", "equal weight", "top two", "switch", "forecast switch", "single-period", "multi-period",
+             "multi-period, changing forecast", "cost-blind")
     tasks = [(("base", n), n, choice, COSTS["base"], CAPITAL, begin, end, True) for n in names]
+    varied = [n for n in names[1:] if n != "multi-period, changing forecast"]
     for label, costs in COSTS.items():
         if label != "base":
-            tasks += [((label, n), n, choice, costs, CAPITAL, begin, end, False) for n in names[1:]]
+            tasks += [((label, n), n, choice, costs, CAPITAL, begin, end, False) for n in varied]
     for size in (10, 50, 100):
-        tasks += [((f"${size}M", n), n, choice, COSTS["base"], size * 1_000_000, begin, end, False) for n in names[1:]]
+        tasks += [((f"${size}M", n), n, choice, COSTS["base"], size * 1_000_000, begin, end, False) for n in varied]
     ran = run_all(tasks, panel_path)
     net = lambda key: daily_return(ran[key][0], int(key[0][1:-1]) * 1_000_000 if key[0].startswith("$") else CAPITAL)
     main = net(("base", "multi-period"))
@@ -154,16 +160,16 @@ def evaluate(panel_path, choice, begin, end, block):
                   main={n: ran[("base", n)][1] | {k: v for k, v in ran[("base", n)][2].items() if k in ("forced", "solver_failures", "risk", "average_weight")}
                         for n in names},
                   comparisons=tests,
-                  other_comparisons={f"multi-period minus {o}": compare(main, net(("base", o)), block) for o in ("forecast switch", "single-period", "top two", "equal weight")},
+                  other_comparisons={f"multi-period minus {o}": compare(main, net(("base", o)), block) for o in ("forecast switch", "single-period", "multi-period, changing forecast", "top two", "equal weight")},
                   block_sensitivity={str(b): {o: compare(main, net(("base", o)), b) for o in ("cost-blind", "switch", "cash")} for b in (5, 20)},
                   costs={}, capacity={}, daily={n: [round(float(x), 5) for x in net(("base", n))] for n in names})
     brief = lambda s: {k: s[k] for k in ("net_bp_per_day", "turnover_per_day", "exposure", "worst_5pct_mean_bp")}
     for label in COSTS:
-        report["costs"][label] = {n: brief(ran[(label, n)][1]) for n in names[1:]} | {
+        report["costs"][label] = {n: brief(ran[(label, n)][1]) for n in varied} | {
             "multi-period minus " + o: compare(net((label, "multi-period")), net((label, o)) if o != "cash" else np.zeros(end - begin), block)
             for o in ("cost-blind", "switch", "cash")}
     for size in ("base", "$10M", "$50M", "$100M"):
-        report["capacity"]["$1M" if size == "base" else size] = {n: brief(ran[(size, n)][1]) for n in names[1:]}
+        report["capacity"]["$1M" if size == "base" else size] = {n: brief(ran[(size, n)][1]) for n in varied}
     return report, ran
 
 

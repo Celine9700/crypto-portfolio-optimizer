@@ -103,6 +103,13 @@ def test_switch_rule_keeps_a_coin_until_the_gain_covers_both_moves():
     assert np.allclose(rule.target(50, now, 1e6), [0.15] * 4 + [0, 0.15])
 
 
+def test_switch_rule_restores_the_collateral_reserve_after_a_rally():
+    p = market(coins=6)
+    rule = Switch(p, np.zeros((len(p.spot), 6)), buffer=5, linear=10)
+    assert np.allclose(rule.target(50, np.array([0.17] * 5 + [0.0]), 1e6), [0.15] * 5 + [0])
+    assert np.allclose(rule.target(50, np.array([0.155] * 5 + [0.0]), 1e6), [0.155] * 5 + [0])
+
+
 def test_cost_blind_control_pays_the_same_realised_costs():
     p = market()
     forecast = np.repeat(np.nan_to_num(p.funding)[:, :, None] * 1e4, 2, axis=2)
