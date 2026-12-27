@@ -11,6 +11,7 @@ from scipy import sparse
 
 SETTINGS = clarabel.DefaultSettings()
 SETTINGS.verbose = False
+SETTINGS.max_threads = 1
 
 
 def solve(now, forecast, lengths, covariance, risk, linear, impact, coin_cap, gross_cap, turnover_cap,

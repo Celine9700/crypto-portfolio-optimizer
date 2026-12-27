@@ -27,7 +27,7 @@ def market(days=120, coins=6, seed=1, price=100.0):
         income = (rate[a + 1:b + 1] / U * perp[a + 1:b + 1]).sum(0)
         hedged[d - 1] = (spot[b] - spot[a] - perp[b] + perp[a] + income) / spot[a]
     flat = np.ones((days, coins))
-    return Panel(first=19_400, symbols=[f"C{i}" for i in range(coins)], spot=spot[midnight + 1], perp=perp[midnight + 1],
+    return Panel(first=20_000, symbols=[f"C{i}" for i in range(coins)], spot=spot[midnight + 1], perp=perp[midnight + 1],
                  perp_late=perp[midnight + 2], open=flat.astype(bool), seen_spot=spot[midnight], seen_perp=perp[midnight],
                  member=flat.astype(bool), liquidity=flat * 1e8, volume_spot=flat * 1e8, volume_perp=flat * 1e8, funding=funding,
                  basis=(perp / spot - 1)[midnight], basis_mean=(perp / spot - 1)[midnight], spot_vol=flat * 0.03, hedge_vol=flat * 0.001,

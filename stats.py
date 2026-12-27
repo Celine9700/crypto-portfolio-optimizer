@@ -42,7 +42,7 @@ def block_means(x, block, draws, seed):
     return full.sum(1) / n
 
 
-def compare(a, b, block=10, draws=20_000, seed=7, level=0.95):
+def compare(a, b, block=10, draws=20_000, seed=20261225, level=0.95):
     """Mean of a - b with a percentile interval and a two-sided p-value from the centred bootstrap."""
     d = np.asarray(a) - np.asarray(b)
     means = block_means(d, block, draws, seed)

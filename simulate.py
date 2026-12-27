@@ -98,7 +98,9 @@ def run(panel, strategy, begin, end, costs=Costs(), capital=1_000_000):
         for i in np.flatnonzero(change):
             q = int(change[i])
             value = np.array([abs(q) / LOTS * spot[i], abs(q) / LOTS * perp[i]]) / UNITS
-            volume = np.maximum([panel.volume_spot[d, i], panel.volume_perp[d, i]], 1e4)
+            # A forced exit happens after trading stopped, so its impact uses the last day on which both markets were open.
+            on = d - missed[i] if gone[i] else d
+            volume = np.maximum([panel.volume_spot[on, i], panel.volume_perp[on, i]], 1e4)
             sigma = np.nan_to_num(panel.spot_vol[d, i], nan=0.05)
             impact = [int(round(x)) for x in costs.impact * sigma * np.sqrt(value / volume) * UNITS]
             penalty = int(round(costs.penalty * 1e4)) if gone[i] or (d == end and not panel.open[d, i]) else 0

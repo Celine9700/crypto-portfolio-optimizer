@@ -25,17 +25,17 @@ import polars as pl
 DATA = Path(__file__).parent / "data"
 LISTING = "https://s3-ap-northeast-1.amazonaws.com/data.binance.vision?delimiter=/&prefix={}&marker={}"
 FILES = "https://data.binance.vision/"
-FIRST, LAST = "2021-10", "2024-06"   # months; the first quarter only fills trailing windows
+FIRST, LAST = "2021-10", "2026-11"   # months; the first quarter only fills trailing windows
 ROOT = {"spot": "data/spot/monthly/klines/", "perp": "data/futures/um/monthly/klines/",
         "mark": "data/futures/um/monthly/markPriceKlines/", "funding": "data/futures/um/monthly/fundingRate/"}
 
 # Perpetual contracts quoted per 1,000 (or 1,000,000) coins whose spot market uses the plain name.
 MULTIPLIER = re.compile(r"^(1000000|1000)(?=[A-Z])")
 # Perpetuals whose ticker differs from the spot ticker of the same coin.
-OTHER_NAME = {"LUNA2USDT": "LUNAUSDT", "DODOXUSDT": "DODOUSDT"}
+OTHER_NAME = {"LUNA2USDT": "LUNAUSDT", "DODOXUSDT": "DODOUSDT", "RAYSOLUSDT": "RAYUSDT"}
 # Dollar tokens, gold tokens and wrapped coins. None of them is a crypto price exposure of its own.
 EXCLUDED = {"USDCUSDT", "USTCUSDT", "FDUSDUSDT", "TUSDUSDT", "BUSDUSDT", "USDPUSDT", "DAIUSDT", "EURUSDT", "GBPUSDT",
-            "AUDUSDT", "PAXGUSDT", "XAUTUSDT", "WBTCUSDT", "WBETHUSDT", "FRAXUSDT", "USDEUSDT"}
+            "AUDUSDT", "PAXGUSDT", "XAUTUSDT", "WBTCUSDT", "WBETHUSDT", "BNSOLUSDT", "FRAXUSDT", "USDEUSDT", "USD1USDT"}
 
 
 LOCAL = threading.local()
@@ -87,7 +87,7 @@ def pairs():
     perp = {p.split("/")[-2] for p in listing(ROOT["perp"]) if p.endswith("USDT/")}
     found = {}
     for symbol in sorted(perp):
-        for name, multiple in ((symbol, 1), spot_name(symbol), (OTHER_NAME.get(symbol), 1)):
+        for name, multiple in ((symbol, 1), spot_name(symbol), (OTHER_NAME.get(symbol), 1)):   # 1000SATS and 1000CAT keep the prefix on both sides
             if name in spot and symbol not in EXCLUDED and name not in EXCLUDED:
                 found[symbol] = [name, multiple]
                 break
@@ -101,7 +101,8 @@ def rows(blob):
 
 
 def milliseconds(text):
-    return int(text)
+    value = int(text)
+    return value // 1000 if value > 10 ** 14 else value   # spot files switch to microseconds in 2025
 
 
 def months_available(prefix):

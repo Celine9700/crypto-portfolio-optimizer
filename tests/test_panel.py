@@ -17,7 +17,7 @@ def write(folder, seed=1, change_after=None):
     path = 0.02 * np.exp(np.cumsum(rng.normal(0, 0.004, HOURS + 1)))
     if change_after is not None:
         path[change_after:] *= np.random.default_rng(99).uniform(0.5, 2, HOURS + 1 - change_after)
-    time = (FIRST * 24 + np.arange(HOURS, dtype=np.int64)) * panel.HOUR
+    time = (FIRST * 24 + np.arange(HOURS)) * panel.HOUR
     text = lambda x, n: [f"{v:.{n}f}" for v in x]
     candles = lambda x, n: pl.DataFrame(dict(time=time, open=text(x[:-1], n), close=text(x[1:], n), quote_volume=np.full(HOURS, 1e6)))
     perp = path * 1000 * 1.0005                                     # 5 bp above spot, per 1,000 coins

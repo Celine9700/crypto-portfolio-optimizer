@@ -11,7 +11,7 @@ from pathlib import Path
 import numpy as np
 import polars as pl
 
-from universe import START, daily
+from universe import START, STOP, daily
 
 DATA = Path(__file__).parent / "data"
 HOUR = 3_600_000
@@ -95,7 +95,7 @@ def coin(symbol, spot_symbol, multiple, first, hours):
     return so, sc, np.nan_to_num(sv), po, pc, np.nan_to_num(pv), mo, mh, np.rint(rate * UNITS)
 
 
-def build(start="2022-01-01", stop="2024-07-01"):
+def build(start="2022-01-01", stop="2026-04-01"):
     """Tables for days start to stop. Files are cut at 00:00 of `stop`, so later prices never enter memory."""
     first, last = day(start), day(stop)
     rows, hours = last - first, (last - first) * 24

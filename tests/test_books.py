@@ -1,6 +1,7 @@
 import numpy as np
 import pytest
 
+from fetch import milliseconds, spot_name
 from forecast import covariance, lagged_funding, ridge
 from panel import carry_forward
 from reference import as_text, replay
@@ -60,12 +61,14 @@ def test_a_delisted_coin_is_closed_at_its_last_price_with_a_penalty(tmp_path):
     p = market(days=100)
     p.open[80:, 0] = False
     p.member[80:, 0] = False
+    p.volume_perp[80:, 0] = 0                                           # nothing trades any more
     p.spot[80:, 0], p.perp[80:, 0] = p.spot[79, 0], p.perp[79, 0]
     p.seen_spot[80:, 0], p.seen_perp[80:, 0] = p.spot[79, 0], p.perp[79, 0]
     result = run(p, Top(p, None, 0.75), 65, 99)
     assert result.forced == [(p.first + 81, "C0")]                      # one missed day could be a halt, two is an exit
     exits = [e.split() for e in result.events if e.startswith("T") and int(e.split()[1]) >= (p.first + 80) * 24 and e.split()[2] == "0"]
     assert len(exits) == 1 and exits[0][-1] == "500000" and int(exits[0][4]) == int(p.spot[79, 0])
+    assert max(int(x) for x in exits[0][10:12]) < 200_000               # impact under 20 bp, from the last open day's volume
     assert result.lots[80 - 65, 0] > 0 and result.lots[81 - 65, 0] == 0
     assert account(result, tmp_path)["penalty"].sum() < 0
 
@@ -118,6 +121,13 @@ def test_a_long_gap_restarts_the_listing_clock():
     assert listing_age(v, False)[-1] == 59
     v[20:40] = 0                                       # as when LUNA was replaced by a new coin with the same ticker
     assert listing_age(v, False)[-1] == 19
+
+
+def test_contract_multiplier_and_timestamps():
+    assert spot_name("1000SHIBUSDT") == ("SHIBUSDT", 1000)
+    assert spot_name("1000000MOGUSDT") == ("MOGUSDT", 1_000_000)
+    assert spot_name("1INCHUSDT") == ("1INCHUSDT", 1)
+    assert milliseconds("1735689600000000") == milliseconds("1735689600000") == 1_735_689_600_000
 
 
 def test_last_price_is_carried_over_empty_bars():

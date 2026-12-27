@@ -13,7 +13,7 @@ import polars as pl
 
 DATA = Path(__file__).parent / "data"
 DAY = 86_400_000
-START, STOP = 18_901, 19_905     # days since 1970: 2021-10-01 to 2024-07-01 (exclusive)
+START, STOP = 18_901, 20_788     # days since 1970: 2021-10-01 to 2026-12-01 (exclusive)
 AGE, WINDOW, SIZE, GAP = 90, 30, 20, 7
 
 
