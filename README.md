@@ -95,6 +95,70 @@ python figures.py
 - One exchange, with dollars held as USDT. I don't model the exchange failing or USDT losing its peg.
 - Before the test I accidentally saw three days of November 2026 bitcoin prices while checking a file format. No result was visible.
 
+## Development history
+
+The [original commits](https://github.com/Celine9700/crypto-portfolio-optimizer/commits/8fa2173a0c77828f14ecd62fc65e698372a26660) record the December 2026 study. The [step-by-step history](https://github.com/Celine9700/crypto-portfolio-optimizer/commits/806d2056ce5d1e990742c650017a699e2504cc57) reconstructs the portfolio ledger, optimizer and strategy comparisons from that work. The dates in this sequence are illustrative.
+
+<details>
+<summary>Browse all 52 changes by date</summary>
+
+| Illustrative date | Change |
+| --- | --- |
+| [2023-08-09](https://github.com/Celine9700/crypto-portfolio-optimizer/commit/912d5b9fb5da9c5c0309e8a286b029de928250e1) | Use 128-bit integers for the cash ledger |
+| [2023-08-12](https://github.com/Celine9700/crypto-portfolio-optimizer/commit/123460bd98a5517f82071792f4a42d1901742c2d) | Reconcile both legs of the hedge at each close |
+| [2023-08-17](https://github.com/Celine9700/crypto-portfolio-optimizer/commit/747f84f22ea7e8cecee536144d26e9eddff06b10) | Replay trades from a file and reject out-of-order events |
+| [2023-08-22](https://github.com/Celine9700/crypto-portfolio-optimizer/commit/97e9f0bb85fdeb17ff30d0cb438716efbae67b04) | Double-check the C++ ledger with Python's Decimal |
+| [2023-08-23](https://github.com/Celine9700/crypto-portfolio-optimizer/commit/a0e7018bbc891f906b5046897f9f31401d3df7db) | Check the margin shortfall when the mark jumps to $500 |
+| [2023-08-25](https://github.com/Celine9700/crypto-portfolio-optimizer/commit/7157b04fe2e8715359380409d56e6249deb9837e) | Test overselling and timestamps that run backwards |
+| [2023-08-31](https://github.com/Celine9700/crypto-portfolio-optimizer/commit/09863f2c7f1e55f85b62e566eb75632aab4ea598) | Keep the 1 a.m. fill out of the midnight decision |
+| [2023-09-02](https://github.com/Celine9700/crypto-portfolio-optimizer/commit/cdbe89b21d9177e2e5661c6b686e48b55ab02056) | Carry the last quote through missing bars, including trailing gaps |
+| [2023-09-06](https://github.com/Celine9700/crypto-portfolio-optimizer/commit/200d241973ac6ec2626309539de776967bcad0c3) | Reset listing age after more than a week without a trade |
+| [2023-09-08](https://github.com/Celine9700/crypto-portfolio-optimizer/commit/4a519d971e98432aad043fc04c701bac6b653775) | Rank coins by volume on the less liquid side of the hedge |
+| [2023-09-14](https://github.com/Celine9700/crypto-portfolio-optimizer/commit/5f9215b4e53f69d6a2a5af2a28ef8d870d01fbe7) | Generate hourly test prices with funding every eight hours |
+| [2023-09-18](https://github.com/Celine9700/crypto-portfolio-optimizer/commit/f1f9b7cc0e27002df4529bf8f7b49f6abdd3fc42) | Calculate funding, basis and volatility over several windows |
+| [2023-09-22](https://github.com/Celine9700/crypto-portfolio-optimizer/commit/cff6ec7f82551354f1e93f4d8623256a29001341) | Leave unfinished returns out of the monthly ridge fit |
+| [2023-09-25](https://github.com/Celine9700/crypto-portfolio-optimizer/commit/1814453aad753add43dfe8902638efe4c2220a78) | Set a volatility floor for coins that barely move |
+| [2023-10-04](https://github.com/Celine9700/crypto-portfolio-optimizer/commit/d84d78a80a92c52789a657c4035ca995818f7914) | Score a set of portfolio weights independently of the solver |
+| [2023-10-10](https://github.com/Celine9700/crypto-portfolio-optimizer/commit/f60e8c255eb82e72e850f66b2ad5cdda8c5335db) | Plan several trades at once with Clarabel |
+| [2023-10-12](https://github.com/Celine9700/crypto-portfolio-optimizer/commit/1bf65a13e7481cb996f940887c5fbd031a51a123) | Try every weight on a small grid to check the two-coin solution |
+| [2023-10-16](https://github.com/Celine9700/crypto-portfolio-optimizer/commit/4d55389e453856e60fc761d62810e66dcc5a72a8) | Compare the solver with SLSQP and solve one coin by hand |
+| [2023-10-18](https://github.com/Celine9700/crypto-portfolio-optimizer/commit/94d63077eaee57781e2da163be98ffc1fccb837d) | Give the optimizer a good reason to do nothing |
+| [2023-10-25](https://github.com/Celine9700/crypto-portfolio-optimizer/commit/5f4326df9ae5cae01e24662d3e807131f730004b) | Limit the average loss across the worst 5% of days |
+| [2023-10-31](https://github.com/Celine9700/crypto-portfolio-optimizer/commit/942fbaea6729f9ce5445529aaea341d32d7bca1a) | Round trades to whole lots and check the cash balance |
+| [2023-11-03](https://github.com/Celine9700/crypto-portfolio-optimizer/commit/702cc9fe9b43240ea3be197262e3315791b73820) | Switch coins only when the extra income covers both trades |
+| [2023-11-08](https://github.com/Celine9700/crypto-portfolio-optimizer/commit/c3e2df9bbdf0d72d9f6b64a162bdca0d894ac602) | Trade the first step of the plan and reoptimize tomorrow |
+| [2023-11-10](https://github.com/Celine9700/crypto-portfolio-optimizer/commit/d9f9e537fdc6e1403dc31206511b1424ad0dc434) | Compare the two ledgers at prices from $0.0001 to $90,000 |
+| [2023-11-14](https://github.com/Celine9700/crypto-portfolio-optimizer/commit/5daba68354ddd8e511c9eb64b418121a6571ef95) | Test the forced sale after two days without a trade |
+| [2023-11-18](https://github.com/Celine9700/crypto-portfolio-optimizer/commit/855ecf77f704621b771c893e002d0900e940bcf7) | Check that future data can't change today's target weights |
+| [2023-11-21](https://github.com/Celine9700/crypto-portfolio-optimizer/commit/a8d9d29705c0f8eb409d78ca070405427cfc7fbe) | Cover the 90-day listing cutoff and long gaps in trading |
+| [2023-11-28](https://github.com/Celine9700/crypto-portfolio-optimizer/commit/5131b9c0a0678979e79977e3803b4d39fec449b3) | Report daily returns, drawdowns and collateral shortfalls |
+| [2023-12-02](https://github.com/Celine9700/crypto-portfolio-optimizer/commit/e303513219a6a96cd8cd37fe49bb9f4ed33eb6e7) | Resample whole blocks of days when comparing strategies |
+| [2024-07-12](https://github.com/Celine9700/crypto-portfolio-optimizer/commit/bb8d028d22ce5405b60ca23c6491d7accbf4ea2d) | Follow the archive listing through the last page |
+| [2024-07-14](https://github.com/Celine9700/crypto-portfolio-optimizer/commit/0f45e1ca6f961957714eda463bb621ca63ff8fda) | Match 1000SHIB to SHIB and keep the contract size |
+| [2024-07-16](https://github.com/Celine9700/crypto-portfolio-optimizer/commit/7a2ceb33fa17e5c1a8cc2760303ec8a1d75856d0) | Verify each ZIP before reading the candles |
+| [2024-07-19](https://github.com/Celine9700/crypto-portfolio-optimizer/commit/1bfdf5287b46f0fb2bd41f9f70fdff5af730ba72) | Write Parquet files atomically and keep the original price strings |
+| [2024-07-20](https://github.com/Celine9700/crypto-portfolio-optimizer/commit/fd968dd8f3f29232d6485bb93bdc3d39f9016668) | Check that one extra byte trips the checksum |
+| [2024-07-23](https://github.com/Celine9700/crypto-portfolio-optimizer/commit/3086f93598081a3ddfcaa3835411ac0df9647bcd) | Fill gaps in monthly candles from the daily archives |
+| [2024-07-26](https://github.com/Celine9700/crypto-portfolio-optimizer/commit/ac4c3c9bdc62a22f09406a0b0974226a2373a647) | Put spot and perpetual volume on the same daily calendar |
+| [2024-07-30](https://github.com/Celine9700/crypto-portfolio-optimizer/commit/965088f5d5e359da068a83c4c6c82085cc231d01) | Save daily membership and a list of coins that ever qualified |
+| [2024-08-02](https://github.com/Celine9700/crypto-portfolio-optimizer/commit/bcbbf9811e3b7316ee6d536902cb38f0c9e56725) | Download hourly bars in parallel for qualifying coins only |
+| [2024-08-07](https://github.com/Celine9700/crypto-portfolio-optimizer/commit/05d59445aabbd37f634cb289d035ebffd172102d) | Round late funding timestamps to the nearest settlement hour |
+| [2024-08-09](https://github.com/Celine9700/crypto-portfolio-optimizer/commit/5bfebe6047b2d0b39fa33665902cd6f08cb264c5) | Build a 60-day test market with a 1,000-coin contract |
+| [2024-08-12](https://github.com/Celine9700/crypto-portfolio-optimizer/commit/78d84a5505334246e11cde002441d1feaa6d53b5) | Assemble daily signals, fills and returns from hourly bars |
+| [2024-08-13](https://github.com/Celine9700/crypto-portfolio-optimizer/commit/b0be431318fa39a14f2c83ae318ff9f7dc3a42de) | Check all three funding payments in a day by hand |
+| [2024-08-15](https://github.com/Celine9700/crypto-portfolio-optimizer/commit/e421773c3ed5b07f19c79467c63bcadfb85b692e) | Count missing marks and reject spot and perp gaps of 20% or more |
+| [2024-08-17](https://github.com/Celine9700/crypto-portfolio-optimizer/commit/801c6f6f2d591c2271029d21344bde6951d2d161) | Make sure the next candle can't change the signal |
+| [2024-08-20](https://github.com/Celine9700/crypto-portfolio-optimizer/commit/ddb9f6e745cf4ad1322b4051b8d0bc891044caa1) | Cache forecasts across strategy runs |
+| [2024-08-23](https://github.com/Celine9700/crypto-portfolio-optimizer/commit/e649ee43fc4992a443aefb11a3fff3ba5c7b276d) | Apply the same trading costs to the optimizer and the baselines |
+| [2024-08-25](https://github.com/Celine9700/crypto-portfolio-optimizer/commit/4f88c027b6dfd211cb01e6695989250e45faa4b8) | Measure margin shortfalls with wallet transfers turned off |
+| [2024-08-27](https://github.com/Celine9700/crypto-portfolio-optimizer/commit/211aa7ee445a0efde2c31ebc92d0e8623d61e257) | Stress the hedge with higher margin and a one-hour delay |
+| [2024-08-30](https://github.com/Celine9700/crypto-portfolio-optimizer/commit/87354c2d2e698f24f06ffcdb121c5c49160b4700) | Give each parallel strategy run its own ledger |
+| [2024-09-01](https://github.com/Celine9700/crypto-portfolio-optimizer/commit/f52714d059780f171fe4e9405a733615bf80493d) | Score forecasts by squared error and rank correlation |
+| [2024-09-04](https://github.com/Celine9700/crypto-portfolio-optimizer/commit/436360478461b46bac39172deb6d4fd84a70247e) | Compare predicted and realized risk for each covariance estimate |
+| [2024-09-06](https://github.com/Celine9700/crypto-portfolio-optimizer/commit/806d2056ce5d1e990742c650017a699e2504cc57) | Compare account sizes and fees on matching dates |
+
+</details>
+
 ## License
 
 Copyright 2026 Celine Sana. The [Apache License 2.0](LICENSE) covers the original source code, tests and build scripts, subject to the exclusions below. See [NOTICE](NOTICE) for attribution.
